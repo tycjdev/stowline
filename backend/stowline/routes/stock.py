@@ -13,14 +13,14 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from stowline import audit, events, gs1
-from stowline.auth import can, need, require_user
+from stowline.auth import can, check_warehouse, need, require_user
 from stowline.db import get_db
 from stowline.models import (
     Location, Lot, Packaging, Product, ReorderRule, StockMove, StockOperation, StockQuant, User, Warehouse,
 )
 from stowline.routes.common import app_settings, clean_text, iso, num
 from stowline.stock import (
-    D, StockError, create_operation, fmt_qty, lot_for, on_hand, post_move, to_base_qty, virtual_location,
+    D, StockError, create_operation, fmt_qty, lock_products, lot_for, on_hand, post_move, to_base_qty, virtual_location,
 )
 
 router = APIRouter(prefix="/api", tags=["stock"])
@@ -55,8 +55,15 @@ def _base_cost(product: Product, unit_cost, pack: Packaging | None):
 
 
 def allocate(db: Session, product: Product, qty: Decimal, *, location_id: int | None = None,
-             warehouse_id: int | None = None, lot_id: int | None = None) -> list[tuple[StockQuant, Decimal]]:
-    """Choose where to take stock from: first expiring first (FEFO), then first in (FIFO), then pick route."""
+             warehouse_id: int | None = None, lot_id: int | None = None, allow_expired: bool = False,
+             partial: bool = False, lock: bool = True) -> list[tuple[StockQuant, Decimal]]:
+    """Choose where to take stock from: first expiring first (FEFO), then first in (FIFO), then pick route.
+
+    Expired lots are left out unless one is named or allow_expired is set (scrapping, sending back to a supplier).
+    partial returns what there is instead of refusing."""
+    if lock:
+        lock_products(db, [product.id])
+    db.flush()
     stmt = (select(StockQuant).join(Location, StockQuant.location_id == Location.id)
             .outerjoin(Lot, StockQuant.lot_id == Lot.id)
             .where(StockQuant.product_id == product.id, StockQuant.qty > StockQuant.reserved_qty, Location.is_active,
@@ -69,20 +76,29 @@ def allocate(db: Session, product: Product, qty: Decimal, *, location_id: int | 
         stmt = stmt.where(Location.warehouse_id == warehouse_id)
     if lot_id:
         stmt = stmt.where(StockQuant.lot_id == lot_id)
-    stmt = stmt.order_by(Lot.expiry_date.asc().nulls_last(), StockQuant.in_date, Location.pick_sequence.nulls_last(),
-                         Location.code)
+    fresh = or_(Lot.expiry_date.is_(None), Lot.expiry_date >= date.today())
+    usable = stmt if allow_expired or lot_id else stmt.where(fresh)
+    usable = usable.order_by(Lot.expiry_date.asc().nulls_last(), StockQuant.in_date, Location.pick_sequence.nulls_last(),
+                             Location.code).execution_options(populate_existing=True)
     out, left = [], qty
-    for qt in db.scalars(stmt):
+    for qt in db.scalars(usable):
         take = min(qt.qty - qt.reserved_qty, left)
         if product.tracking == "serial":
             take = min(take, Decimal(1))
-        out.append((qt, take))
-        left -= take
+        if take > 0:
+            out.append((qt, take))
+            left -= take
         if left <= 0:
             return out
+    if partial:
+        return out
     where = db.get(Location, location_id).full_code if location_id else (db.get(Warehouse, warehouse_id).code if warehouse_id else "stock")
     have = qty - left
-    raise StockError(f"Only {fmt_qty(have)} {product.uom.symbol} of {product.sku} available in {where} (needed {fmt_qty(qty)}).")
+    expired = Decimal(0)
+    if not (allow_expired or lot_id):
+        expired = sum((q.qty - q.reserved_qty for q in db.scalars(stmt.where(~fresh))), Decimal(0))
+    raise StockError(f"Only {fmt_qty(have)} {product.uom.symbol} of {product.sku} available in {where} (needed {fmt_qty(qty)})."
+                     + (f" Another {fmt_qty(expired)} there has expired; name the lot to move it, or scrap it." if expired else ""))
 
 
 # ---------------------------------------------------------------- operation output
@@ -149,6 +165,7 @@ def receive(body: ReceiptIn, request: Request, db: Session = Depends(get_db), me
     wh = db.get(Warehouse, body.warehouse_id)
     if wh is None or not wh.is_active:
         raise HTTPException(422, "Pick a warehouse.")
+    check_warehouse(me, wh.id)
     if body.location_id:
         dest = _location(db, body.location_id)
     else:
@@ -159,6 +176,7 @@ def receive(body: ReceiptIn, request: Request, db: Session = Depends(get_db), me
     supplier = virtual_location(db, "supplier")
     show_cost = can(me, "costs.view")
     try:
+        lock_products(db, [ln.product_id for ln in body.lines])
         op = create_operation(db, "receipt", me, wh, partner=clean_text(body.partner, 120, "Supplier"),
                               reference=clean_text(body.reference, 80, "Reference"), note=clean_text(body.note, 2000, "Note"))
         units = Decimal(0)
@@ -210,7 +228,11 @@ class TransferIn(BaseModel):
 @router.post("/operations/transfer")
 def transfer(body: TransferIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("stock.move"))):
     try:
+        for ln in body.lines:
+            for lid, what in ((ln.from_location_id, "location to move from"), (ln.to_location_id, "location to move to")):
+                check_warehouse(me, _location(db, lid, what).warehouse_id)
         first = _location(db, body.lines[0].from_location_id, "location to move from")
+        lock_products(db, [ln.product_id for ln in body.lines])
         op = create_operation(db, "transfer", me, first.warehouse, reference=clean_text(body.reference, 80, "Reference"),
                               note=clean_text(body.note, 2000, "Note"))
         for ln in body.lines:
@@ -252,6 +274,7 @@ class AdjustIn(BaseModel):
 @router.post("/operations/adjustment")
 def adjust(body: AdjustIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("stock.adjust"))):
     loc = _location(db, body.location_id)
+    check_warehouse(me, loc.warehouse_id)
     if body.reason not in ADJUST_REASONS:
         raise HTTPException(422, "Pick a reason for the adjustment.")
     if body.reason == "other" and not body.note.strip():
@@ -261,6 +284,7 @@ def adjust(body: AdjustIn, request: Request, db: Session = Depends(get_db), me: 
     show_cost = can(me, "costs.view")
     changed = 0
     try:
+        lock_products(db, [ln.product_id for ln in body.lines])
         op = create_operation(db, "adjustment", me, loc.warehouse, reason=body.reason, note=clean_text(body.note, 2000, "Note"))
         for ln in body.lines:
             p = _product(db, ln.product_id)
@@ -326,8 +350,10 @@ def issue(body: IssueIn, request: Request, db: Session = Depends(get_db), me: Us
     wh = db.get(Warehouse, body.warehouse_id)
     if wh is None:
         raise HTTPException(422, "Pick a warehouse.")
+    check_warehouse(me, wh.id)
     dest = virtual_location(db, "customer" if body.kind == "issue" else "scrap")
     try:
+        lock_products(db, [ln.product_id for ln in body.lines])
         op = create_operation(db, body.kind, me, wh, partner=clean_text(body.partner, 120, "Customer"),
                               reference=clean_text(body.reference, 80, "Reference"), note=clean_text(body.note, 2000, "Note"))
         for ln in body.lines:
@@ -336,7 +362,8 @@ def issue(body: IssueIn, request: Request, db: Session = Depends(get_db), me: Us
             src = _location(db, ln.from_location_id) if ln.from_location_id else None
             if src and src.warehouse_id != wh.id:
                 raise StockError(f"{src.full_code} is not in {wh.code}.")
-            plan = allocate(db, p, qty, location_id=src.id if src else None, warehouse_id=wh.id, lot_id=ln.lot_id)
+            plan = allocate(db, p, qty, location_id=src.id if src else None, warehouse_id=wh.id, lot_id=ln.lot_id,
+                            allow_expired=body.kind == "scrap")
             single = len(plan) == 1 and p.tracking == "none"
             for quant, take in plan:
                 post_move(db, op, p, take, db.get(Location, quant.location_id), dest,
@@ -356,7 +383,7 @@ def preview_allocation(product_id: int, qty: Decimal, warehouse_id: int | None =
                        db: Session = Depends(get_db), _=Depends(require_user)):
     p = _product(db, product_id)
     try:
-        plan = allocate(db, p, qty, location_id=location_id, warehouse_id=warehouse_id)
+        plan = allocate(db, p, qty, location_id=location_id, warehouse_id=warehouse_id, lock=False)
     except StockError as e:
         _fail(e)
     out = []
@@ -416,13 +443,25 @@ def get_operation(oid: int, db: Session = Depends(get_db), user: User = Depends(
     return op_out(op, user)
 
 
+_NUMBER = re.compile(r"[+-]?\d+(\.\d+)?")
+
+
+def _cell(v):
+    """A text cell that starts like a formula gets a leading apostrophe, so a spreadsheet shows it and never runs it."""
+    if v is None:
+        return ""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") and not _NUMBER.fullmatch(v):
+        return "'" + v
+    return v
+
+
 def _csv(name: str, header: list[str], rows) -> StreamingResponse:
     buf = io.StringIO()
     buf.write("\ufeff")  # so Excel reads UTF-8
     w = csv.writer(buf)
     w.writerow(header)
     for r in rows:
-        w.writerow(["" if v is None else v for v in r])
+        w.writerow([_cell(v) for v in r])
     buf.seek(0)
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})

@@ -13,14 +13,17 @@ from stowline.auth import can, check_warehouse, need, require_user
 from stowline.db import get_db
 from stowline.models import (
     INCOTERMS, SHIP_STATUS, Carrier, Invoice, Location, Lot, Package, PackageLine, Partner, PickWave, Product,
-    Reservation, SalesOrder, SalesOrderLine, Shipment, StockQuant, User, Warehouse,
+    Reservation, SalesOrder, SalesOrderLine, Shipment, StockMove, User, Warehouse,
 )
 from stowline.money import D, ZERO, next_doc_number, price_line, tax_or_default, to_base, total_doc
 from stowline.routes.common import app_settings, clean_text, iso, num
 from stowline.routes.lines import LineIn, doc_money, line_out, money_out, set_lines
 from stowline.routes.partners import open_balance
 from stowline.routes.stock import allocate
-from stowline.stock import StockError, create_operation, fmt_qty, next_number, post_move, reserve, unreserve, virtual_location
+from stowline.stock import (
+    StockError, create_operation, fmt_qty, is_expired, lock_products, next_number, post_move, reserve, unreserve,
+    virtual_location,
+)
 
 router = APIRouter(prefix="/api", tags=["sales"])
 OPEN = ("draft", "confirmed", "picking", "packed", "partial")
@@ -28,7 +31,7 @@ OPEN = ("draft", "confirmed", "picking", "packed", "partial")
 
 def _so(db: Session, sid: int, lock: bool = False) -> SalesOrder:
     stmt = select(SalesOrder).where(SalesOrder.id == sid)
-    so = db.scalar(stmt.with_for_update(of=SalesOrder) if lock else stmt)
+    so = db.scalar(stmt.with_for_update(of=SalesOrder).execution_options(populate_existing=True) if lock else stmt)
     if so is None:
         raise HTTPException(404, "That sales order doesn't exist.")
     return so
@@ -80,7 +83,7 @@ class SOIn(BaseModel):
     lines: list[LineIn] | None = None
 
 
-def _apply_so(db: Session, so: SalesOrder, body: SOIn) -> None:
+def _apply_so(db: Session, so: SalesOrder, body: SOIn, me: User) -> None:
     s = app_settings(db)
     if body.customer_id is not None:
         c = db.get(Partner, body.customer_id)
@@ -96,6 +99,7 @@ def _apply_so(db: Session, so: SalesOrder, body: SOIn) -> None:
     if body.warehouse_id is not None:
         if not db.get(Warehouse, body.warehouse_id):
             raise HTTPException(422, "Pick a warehouse.")
+        check_warehouse(me, body.warehouse_id)
         so.warehouse_id = body.warehouse_id
     for k in ("order_date", "requested_date", "payment_terms_days"):
         if k in body.model_fields_set:
@@ -165,7 +169,7 @@ def create_so(body: SOIn, request: Request, db: Session = Depends(get_db), me: U
         raise HTTPException(422, "Pick a customer and a warehouse, and add at least one line.")
     so = SalesOrder(number=next_doc_number(db, "SO"), status="draft", order_date=body.order_date or date.today(),
                     created_by_id=me.id, currency="", lines=[], ship_to="")
-    _apply_so(db, so, body)
+    _apply_so(db, so, body, me)
     db.add(so)
     db.flush()
     audit.record(db, me, "create", "sales_order", so.id, f"Created {so.number} for {so.customer.name}", request=request)
@@ -189,7 +193,8 @@ def update_so(sid: int, body: SOIn, request: Request, db: Session = Depends(get_
     so = _so(db, sid, lock=True)
     if so.status != "draft":
         raise HTTPException(409, "Only a draft can be changed. Cancel the reservations by sending it back to draft first.")
-    _apply_so(db, so, body)
+    check_warehouse(me, so.warehouse_id)
+    _apply_so(db, so, body, me)
     audit.record(db, me, "update", "sales_order", so.id, f"Changed {so.number}", request=request)
     db.commit()
     return get_so(so.id, db, me)
@@ -198,49 +203,118 @@ def update_so(sid: int, body: SOIn, request: Request, db: Session = Depends(get_
 # ---------------------------------------------------------------- reservation
 
 
+def _product_ids(*orders: SalesOrder) -> list[int]:
+    return [ln.product_id for so in orders for ln in so.lines]
+
+
+def _reservations(db: Session, line_id: int) -> list[Reservation]:
+    return list(db.scalars(select(Reservation).where(Reservation.so_line_id == line_id).order_by(Reservation.id)
+                           .execution_options(populate_existing=True)))
+
+
+def _set_progress(so: SalesOrder) -> None:
+    """Work out picking, packed, partial... from the quantities on the lines."""
+    picked = any(ln.qty_picked > 0 for ln in so.lines)
+    held = any(ln.qty_reserved > 0 for ln in so.lines)
+    if so.lines and all(ln.qty_shipped >= ln.qty_base for ln in so.lines):
+        so.status = "shipped"
+    elif picked:
+        so.status = "picking" if held else "packed"
+    else:
+        so.status = "partial" if any(ln.qty_shipped > 0 for ln in so.lines) else "confirmed"
+
+
 def _reserve_order(db: Session, so: SalesOrder) -> list[str]:
     """Hold stock for whatever isn't held yet. Returns lines that could only be partly held (backorders)."""
+    products = lock_products(db, _product_ids(so))
     short = []
     for ln in so.lines:
+        for r in _reservations(db, ln.id):  # a lot that expired while it was held is swapped for a fresh one
+            if r.location.role != "packing" and is_expired(r.lot):
+                _drop(db, ln, r)
         need_qty = ln.qty_base - ln.qty_reserved - ln.qty_picked - ln.qty_shipped
         if need_qty <= 0:
             continue
-        p = db.get(Product, ln.product_id)
-        try:
-            plan = allocate(db, p, need_qty, warehouse_id=so.warehouse_id)
-        except StockError:
-            plan = _partial_plan(db, p, need_qty, so.warehouse_id)
-            short.append(f"{p.sku}: {fmt_qty(need_qty - sum((t for _q, t in plan), ZERO))} {p.uom.symbol} on backorder")
+        p = products[ln.product_id]
+        plan = allocate(db, p, need_qty, warehouse_id=so.warehouse_id, partial=True)
+        missing = need_qty - sum((t for _q, t in plan), ZERO)
+        if missing > 0:
+            short.append(f"{p.sku}: {fmt_qty(missing)} {p.uom.symbol} on backorder")
         for qt, take in plan:
             reserve(db, p.id, qt.location_id, qt.lot_id, take)
             db.add(Reservation(so_line_id=ln.id, product_id=p.id, location_id=qt.location_id, lot_id=qt.lot_id, qty=take))
             ln.qty_reserved += take
+    db.flush()
     return short
 
 
-def _partial_plan(db: Session, p: Product, qty: Decimal, warehouse_id: int):
-    free = db.scalar(select(func.coalesce(func.sum(StockQuant.qty - StockQuant.reserved_qty), 0)).join(Location)
-                     .where(StockQuant.product_id == p.id, Location.warehouse_id == warehouse_id, Location.usage == "internal",
-                            Location.role.not_in(("quarantine", "packing", "shipping"))))
-    free = min(D(free), qty)
-    if p.uom.decimals == 0:
-        free = free.to_integral_value(rounding="ROUND_FLOOR")
-    return allocate(db, p, free, warehouse_id=warehouse_id) if free > 0 else []
+def _drop(db: Session, ln: SalesOrderLine, r: Reservation) -> None:
+    unreserve(db, r.product_id, r.location_id, r.lot_id, r.qty)
+    ln.qty_reserved -= r.qty
+    db.delete(r)
+    db.flush()
 
 
-def _release(db: Session, so: SalesOrder, only_unpicked: bool = True) -> None:
+def _release(db: Session, so: SalesOrder) -> None:
+    """Free everything held for the order in the bins. Picked goods are handled by _put_back."""
+    lock_products(db, _product_ids(so))
     for ln in so.lines:
-        for r in db.scalars(select(Reservation).where(Reservation.so_line_id == ln.id)):
-            loc = db.get(Location, r.location_id)
-            if only_unpicked and loc.role == "packing":
+        for r in _reservations(db, ln.id):
+            if r.location.role != "packing":
+                _drop(db, ln, r)
+
+
+def _put_back(db: Session, so: SalesOrder, me: User, keep_held: bool) -> list[str]:
+    """Take picked goods from the packing area back to the bins they came from, and undo packages not handed over yet.
+    Returns what to carry where, for the person doing it."""
+    lock_products(db, _product_ids(so))
+    for sh in db.scalars(select(Shipment).where(Shipment.sales_order_id == so.id, Shipment.status.in_(("packing", "ready")))
+                         .with_for_update(of=Shipment)):
+        sh.status, sh.status_note = "cancelled", "The packed goods went back to the shelves."
+    op, notes = None, []
+    for ln in so.lines:
+        for r in _reservations(db, ln.id):
+            if r.location.role != "packing":
                 continue
-            unreserve(db, r.product_id, r.location_id, r.lot_id, r.qty)
-            ln.qty_reserved -= r.qty
+            if op is None:
+                op = create_operation(db, "transfer", me, so.warehouse, reference=so.number, note="Picked goods put back")
+            p, lot, left = db.get(Product, r.product_id), r.lot, r.qty
+            for src, qty in _came_from(db, so, ln, r, left):
+                post_move(db, op, p, qty, r.location, src, lot=lot, user=me, release_reserved=qty, so_line_id=ln.id,
+                          note=f"{so.number}: put back")
+                if keep_held:
+                    reserve(db, p.id, src.id, r.lot_id, qty)
+                    db.add(Reservation(so_line_id=ln.id, product_id=p.id, location_id=src.id, lot_id=r.lot_id, qty=qty))
+                    ln.qty_reserved += qty
+                notes.append(f"{fmt_qty(qty)} {p.uom.symbol} {p.sku}" + (f" lot {lot.code}" if lot else "") + f" to {src.full_code}")
+            ln.qty_picked -= r.qty
             db.delete(r)
+            db.flush()
+    return notes
+
+
+def _came_from(db: Session, so: SalesOrder, ln: SalesOrderLine, r: Reservation, qty: Decimal) -> list[tuple[Location, Decimal]]:
+    out, left = [], qty
+    lot = StockMove.lot_id.is_(None) if r.lot_id is None else StockMove.lot_id == r.lot_id
+    for m in db.scalars(select(StockMove).where(StockMove.so_line_id == ln.id, StockMove.kind == "pick", lot,
+                                                StockMove.to_location_id == r.location_id).order_by(StockMove.id.desc())):
+        if left <= 0:
+            break
+        if m.from_location.is_active:
+            out.append((m.from_location, min(m.qty, left)))
+            left -= out[-1][1]
+    if left > 0:
+        home = db.scalar(select(Location).where(Location.warehouse_id == so.warehouse_id, Location.is_active,
+                                                Location.role.in_(("storage", "picking", "receiving")))
+                         .order_by(Location.role.desc(), Location.id))
+        if home is None:
+            raise StockError(f"{so.warehouse.code} has no storage location to put the goods back in.")
+        out.append((home, left))
+    return out
 
 
 class SOAction(BaseModel):
-    action: str  # confirm, reserve, unreserve, cancel, to_draft, close
+    action: str  # confirm, reserve, unpick, cancel, to_draft, close
     force: bool = False
 
 
@@ -248,11 +322,13 @@ class SOAction(BaseModel):
 def so_action(sid: int, body: SOAction, request: Request, db: Session = Depends(get_db), me: User = Depends(need("sales.edit"))):
     so = _so(db, sid, lock=True)
     check_warehouse(me, so.warehouse_id)
-    a, warnings = body.action, []
-    picked = any(ln.qty_picked > 0 or ln.qty_shipped > 0 for ln in so.lines)
+    a, warnings, put_back = body.action, [], []
+    shipped = any(ln.qty_shipped > 0 for ln in so.lines)
+    working = ("confirmed", "picking", "packed", "partial")
     try:
         if a == "confirm" and so.status == "draft":
-            c = so.customer
+            c = db.scalar(select(Partner).where(Partner.id == so.customer_id).with_for_update(of=Partner, key_share=True)
+                          .execution_options(populate_existing=True))
             if c.credit_limit is not None:
                 owed = D(open_balance(db, c.id)["receivable_base"])
                 if owed + to_base(so.total, so.fx_rate) > c.credit_limit and not (body.force and me.role == "admin"):
@@ -261,26 +337,37 @@ def so_action(sid: int, body: SOAction, request: Request, db: Session = Depends(
             warnings = _reserve_order(db, so)
             so.status, so.confirmed_at = "confirmed", datetime.now(UTC)
             events.emit(db, "sales_order.confirmed", {"id": so.id, "number": so.number, "backorders": warnings})
-        elif a == "reserve" and so.status in ("confirmed", "picking", "partial"):
+        elif a == "reserve" and so.status in working:
             warnings = _reserve_order(db, so)
-        elif a == "to_draft" and so.status == "confirmed" and not picked:
+            _set_progress(so)
+        elif a == "unpick" and so.status in working and any(ln.qty_picked > 0 for ln in so.lines):
+            put_back = _put_back(db, so, me, keep_held=True)
+            _set_progress(so)
+        elif a in ("to_draft", "cancel") and so.status in ("draft", *working) and not shipped:
+            if any(ln.qty_invoiced > 0 for ln in so.lines):
+                raise HTTPException(409, "This order is already invoiced. Make a credit note for the invoice first.")
+            put_back = _put_back(db, so, me, keep_held=False)
             _release(db, so)
-            so.status, so.wave_id = "draft", None
-        elif a == "cancel" and so.status in ("draft", "confirmed") and not picked:
-            _release(db, so)
-            so.status, so.wave_id = "cancelled", None
-        elif a == "close" and so.status in ("partial", "shipped"):
+            so.status, so.wave_id = ("draft" if a == "to_draft" else "cancelled"), None
+        elif a == "close" and so.status in (*working, "shipped") and shipped:
+            put_back = _put_back(db, so, me, keep_held=False)
             _release(db, so)
             so.status = "closed"
         else:
             raise HTTPException(409, f"You can't {a.replace('_', ' ')} an order that is {so.status}." +
-                                (" Some of it is already picked or shipped." if picked else ""))
+                                (" Part of it has shipped. Close it to drop the rest." if shipped and a in ("cancel", "to_draft") else ""))
     except StockError as e:
         db.rollback()
         raise HTTPException(422, str(e))
     audit.record(db, me, a, "sales_order", so.id, f"{so.number}: {a}", request=request)
     db.commit()
-    return {**get_so(so.id, db, me), "warnings": warnings}
+    return {**get_so(so.id, db, me), "warnings": warnings, "put_back": put_back}
+
+
+@router.post("/sales-orders/{sid}/unpick")
+def unpick_order(sid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("fulfil"))):
+    """Undo picking: the goods go back to their bins and stay held for the order."""
+    return so_action(sid, SOAction(action="unpick"), request, db, me)
 
 
 # ---------------------------------------------------------------- picking (per order or per wave)
@@ -307,15 +394,19 @@ def _pick(db: Session, orders: list[SalesOrder], me: User, only: dict[int, Decim
         return None
     wh = orders[0].warehouse
     pack = _packing_location(db, wh.id)
+    lock_products(db, _product_ids(*orders))
     op = create_operation(db, "pick", me, wh, reference=", ".join(o.number for o in orders)[:80])
     count = 0
     for so in orders:
         for ln in so.lines:
-            for r in list(db.scalars(select(Reservation).where(Reservation.so_line_id == ln.id))):
+            for r in _reservations(db, ln.id):
                 if r.location_id == pack.id or (only is not None and r.id not in only):
                     continue
                 qty = min(only[r.id], r.qty) if only is not None else r.qty
                 p, lot = db.get(Product, r.product_id), db.get(Lot, r.lot_id) if r.lot_id else None
+                if is_expired(lot):
+                    raise StockError(f"{p.sku} lot {lot.code} on {so.number} expired on {lot.expiry_date.isoformat()}. "
+                                     "Press Reserve again on the order to hold a fresh lot.")
                 post_move(db, op, p, qty, db.get(Location, r.location_id), pack, lot=lot, user=me,
                           release_reserved=qty, so_line_id=ln.id)
                 reserve(db, p.id, pack.id, r.lot_id, qty)
@@ -331,25 +422,30 @@ def _pick(db: Session, orders: list[SalesOrder], me: User, only: dict[int, Decim
                 ln.qty_reserved -= qty
                 ln.qty_picked += qty
                 count += 1
-        if any(ln.qty_picked > 0 for ln in so.lines) and so.status in ("confirmed", "partial", "picking"):
-            so.status = "packed" if all(ln.qty_reserved == 0 for ln in so.lines) else "picking"
+        if any(ln.qty_picked > 0 for ln in so.lines) and so.status in ("confirmed", "partial", "picking", "packed"):
+            _set_progress(so)
         db.flush()
     if not count:
         raise StockError("There is nothing reserved left to pick.")
     return op
 
 
+class PickLineIn(BaseModel):
+    reservation_id: int
+    qty: Decimal = Field(gt=0)
+
+
 class PickIn(BaseModel):
-    lines: list[dict] | None = None  # [{reservation_id, qty}] to pick part; empty = everything reserved
+    lines: list[PickLineIn] | None = None  # to pick part; empty = everything reserved
 
 
 @router.post("/sales-orders/{sid}/pick")
 def pick_order(sid: int, body: PickIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("fulfil"))):
     so = _so(db, sid, lock=True)
     check_warehouse(me, so.warehouse_id)
-    if so.status not in ("confirmed", "picking", "partial"):
+    if so.status not in ("confirmed", "picking", "partial", "packed"):
         raise HTTPException(409, f"An order that is {so.status} can't be picked.")
-    only = {int(x["reservation_id"]): D(x["qty"]) for x in body.lines} if body.lines else None
+    only = {x.reservation_id: x.qty for x in body.lines} if body.lines else None
     try:
         op = _pick(db, [so], me, only)
     except StockError as e:
@@ -390,7 +486,8 @@ def list_waves(status: str = "", db: Session = Depends(get_db), _=Depends(requir
 @router.post("/waves")
 def create_wave(body: WaveIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("fulfil"))):
     check_warehouse(me, body.warehouse_id)
-    orders = list(db.scalars(select(SalesOrder).where(SalesOrder.id.in_(body.order_ids)).with_for_update(of=SalesOrder)))
+    orders = list(db.scalars(select(SalesOrder).where(SalesOrder.id.in_(body.order_ids)).order_by(SalesOrder.id)
+                             .with_for_update(of=SalesOrder)))
     if len(orders) != len(set(body.order_ids)):
         raise HTTPException(422, "Some of those orders don't exist.")
     for so in orders:
@@ -418,13 +515,29 @@ def get_wave(wid: int, db: Session = Depends(get_db), _=Depends(require_user)):
     return wave_out(db, w)
 
 
+@router.post("/waves/{wid}/cancel")
+def cancel_wave(wid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("fulfil"))):
+    """Drop a wave that wasn't picked. Its orders go back to the list and keep their stock."""
+    w = db.scalar(select(PickWave).where(PickWave.id == wid).with_for_update(of=PickWave))
+    if w is None or w.status != "open":
+        raise HTTPException(409, "Only an open wave can be cancelled.")
+    check_warehouse(me, w.warehouse_id)
+    for so in db.scalars(select(SalesOrder).where(SalesOrder.wave_id == w.id).order_by(SalesOrder.id).with_for_update(of=SalesOrder)):
+        so.wave_id = None
+    w.status, w.done_at = "cancelled", datetime.now(UTC)
+    audit.record(db, me, "cancel", "wave", w.id, f"{w.number}: cancelled", request=request)
+    db.commit()
+    return wave_out(db, w)
+
+
 @router.post("/waves/{wid}/pick")
 def pick_wave(wid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("fulfil"))):
     w = db.scalar(select(PickWave).where(PickWave.id == wid).with_for_update(of=PickWave))
     if w is None or w.status != "open":
         raise HTTPException(409, "Only an open wave can be picked.")
     check_warehouse(me, w.warehouse_id)
-    orders = list(db.scalars(select(SalesOrder).where(SalesOrder.wave_id == w.id).with_for_update(of=SalesOrder)))
+    orders = list(db.scalars(select(SalesOrder).where(SalesOrder.wave_id == w.id).order_by(SalesOrder.id)
+                             .with_for_update(of=SalesOrder).execution_options(populate_existing=True)))
     try:
         op = _pick(db, orders, me)
     except StockError as e:
@@ -469,13 +582,18 @@ def new_sscc(db: Session) -> str:
     return gs1.with_check_digit(body[-17:])
 
 
+class PackageLineIn(BaseModel):
+    so_line_id: int
+    qty: Decimal = Field(gt=0)
+
+
 class PackageIn(BaseModel):
     kind: str = "carton"
     weight_kg: Decimal | None = Field(default=None, ge=0)
     length_cm: Decimal | None = Field(default=None, ge=0)
     width_cm: Decimal | None = Field(default=None, ge=0)
     height_cm: Decimal | None = Field(default=None, ge=0)
-    lines: list[dict] | None = None  # [{so_line_id, qty}] in base units; none = everything picked
+    lines: list[PackageLineIn] | None = None  # in base units; none = everything picked
 
 
 class ShipmentIn(BaseModel):
@@ -515,11 +633,11 @@ def pack(sid: int, body: ShipmentIn, request: Request, db: Session = Depends(get
                   shipping_cost=body.shipping_cost, created_by_id=me.id)
     db.add(sh)
     for pk in body.packages:
-        if pk.kind not in ("carton", "pallet", "envelope", "crate"):
-            raise HTTPException(422, "A package is a carton, pallet, envelope or crate.")
+        if pk.kind not in ("carton", "pallet", "envelope", "crate", "bag"):
+            raise HTTPException(422, "A package is a carton, pallet, envelope, crate or bag.")
         p = Package(sscc=new_sscc(db), kind=pk.kind, weight_kg=pk.weight_kg, length_cm=pk.length_cm,
                     width_cm=pk.width_cm, height_cm=pk.height_cm)
-        wanted = ({int(x["so_line_id"]): D(x["qty"]) for x in pk.lines} if pk.lines
+        wanted = ({x.so_line_id: x.qty for x in pk.lines} if pk.lines
                   else {lid: sum((q for _l, q in lots), ZERO) for lid, lots in free.items()})
         for lid, qty in wanted.items():
             left = qty
@@ -537,7 +655,6 @@ def pack(sid: int, body: ShipmentIn, request: Request, db: Session = Depends(get
         if p.weight_kg is None:
             p.weight_kg = sum((D(pl.qty) * D(db.get(Product, pl.product_id).weight_kg or 0) for pl in p.lines), ZERO) or None
         sh.packages.append(p)
-    so.status = "packed" if so.status in ("picking", "confirmed") and all(ln.qty_reserved == 0 for ln in so.lines) else so.status
     db.flush()
     audit.record(db, me, "create", "shipment", sh.id, f"{sh.number}: packed {len(sh.packages)} packages for {so.number}", request=request)
     db.commit()
@@ -580,9 +697,12 @@ class ShipUpdate(BaseModel):
 
 @router.post("/shipments/{shid}/status")
 def update_shipment(shid: int, body: ShipUpdate, request: Request, db: Session = Depends(get_db), me: User = Depends(need("ship"))):
-    sh = db.scalar(select(Shipment).where(Shipment.id == shid).with_for_update(of=Shipment))
-    if sh is None:
+    order_id = db.scalar(select(Shipment.sales_order_id).where(Shipment.id == shid))
+    if order_id is None:
         raise HTTPException(404, "That shipment doesn't exist.")
+    so = _so(db, order_id, lock=True)  # the order first, then its shipment, like everywhere else
+    sh = db.scalar(select(Shipment).where(Shipment.id == shid).with_for_update(of=Shipment)
+                   .execution_options(populate_existing=True))
     check_warehouse(me, sh.warehouse_id)
     if body.status not in SHIP_STATUS:
         raise HTTPException(422, "Pick a status.")
@@ -592,7 +712,6 @@ def update_shipment(shid: int, body: ShipUpdate, request: Request, db: Session =
         sh.service = clean_text(body.service, 60, "Service") or None
     if body.tracking_number is not None:
         sh.tracking_number = clean_text(body.tracking_number, 80, "Tracking number") or None
-    so = _so(db, sh.sales_order_id, lock=True)
     now = body.at or datetime.now(UTC)
     flow = {"ready": ("shipped", "cancelled"), "shipped": ("in_transit", "delivered", "failed", "returned"),
             "in_transit": ("delivered", "failed", "returned"), "failed": ("in_transit", "delivered", "returned")}
@@ -623,6 +742,7 @@ def _ship(db: Session, sh: Shipment, so: SalesOrder, me: User, now: datetime) ->
     if not sh.packages:
         raise StockError("This shipment has no packages.")
     pack_loc = _packing_location(db, so.warehouse_id)
+    lock_products(db, _product_ids(so))
     customer = virtual_location(db, "customer")
     op = create_operation(db, "shipment", me, so.warehouse, partner=so.customer.name,
                           reference=(sh.tracking_number or sh.number), note=f"{sh.number} for {so.number}", at=now)
@@ -644,7 +764,8 @@ def _ship(db: Session, sh: Shipment, so: SalesOrder, me: User, now: datetime) ->
             ln.qty_picked -= pl.qty
             ln.qty_shipped += pl.qty
     sh.operation_id, sh.shipped_at = op.id, now
-    so.status = "shipped" if all(ln.qty_shipped >= ln.qty_base for ln in so.lines) else "partial"
+    db.flush()
+    _set_progress(so)
     events.emit(db, "shipment.shipped", {"id": sh.id, "number": sh.number, "order": so.number,
                                          "carrier": sh.carrier.name if sh.carrier else None, "tracking": sh.tracking_number})
     events.operation_posted(db, op)

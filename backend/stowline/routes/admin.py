@@ -51,7 +51,7 @@ def create_user(body: UserIn, request: Request, db: Session = Depends(get_db), m
     else:
         pw = temp = _temp_password()
     u = User(email=email, name=clean_text(body.name, 120, "Name", True), role=body.role,
-             password_hash=hash_password(pw), must_change_password=True)
+             password_hash=hash_password(pw), must_change_password=temp is not None)
     db.add(u)
     db.flush()
     audit.record(db, me, "create", "user", u.id, f"Added {u.name} ({u.email}) as {u.role}", request=request)

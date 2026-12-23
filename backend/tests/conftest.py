@@ -13,7 +13,7 @@ from sqlalchemy import text  # noqa: E402
 
 from stowline.db import SessionLocal, engine  # noqa: E402
 from stowline.main import app  # noqa: E402
-from stowline.routes.common import login_throttle  # noqa: E402
+from stowline.routes.common import email_throttle, login_throttle  # noqa: E402
 
 PASSWORD = "Correct-horse-9"
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +46,7 @@ def fresh_db(migrated):
                        "match_qty_tolerance_pct=0, match_price_tolerance_pct=1, prices_include_tax=false, logo_data=NULL"))
         c.execute(text("UPDATE doc_series SET next_number=1, current_year=NULL"))
     login_throttle.fails.clear()
+    email_throttle.fails.clear()
     yield
 
 

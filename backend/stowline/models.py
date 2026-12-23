@@ -89,7 +89,7 @@ class AppSettings(Base):
     __tablename__ = "app_settings"
     id: Mapped[int] = mapped_column(primary_key=True, default=1)
     company_name: Mapped[str] = mapped_column(String(120), default="My Company")
-    currency: Mapped[str] = mapped_column(String(3), default="PHP")
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
     default_costing: Mapped[str] = mapped_column(String(10), default="fifo")
     expiry_warning_days: Mapped[int] = mapped_column(Integer, default=60)
     gs1_company_prefix: Mapped[str | None] = mapped_column(String(12))
@@ -225,7 +225,7 @@ class Warehouse(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(120))
     address: Mapped[str] = mapped_column(Text, default="")
     city: Mapped[str] = mapped_column(String(80), default="")
-    country: Mapped[str] = mapped_column(String(2), default="PH")
+    country: Mapped[str] = mapped_column(String(2), default="US")
     gln: Mapped[str | None] = mapped_column(String(13))  # GS1 Global Location Number
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
@@ -767,6 +767,7 @@ class InvoiceLine(LineMixin, Base):
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
     packaging_id: Mapped[int | None] = mapped_column(ForeignKey("packagings.id", ondelete="SET NULL"))
     tax_id: Mapped[int | None] = mapped_column(ForeignKey("taxes.id", ondelete="SET NULL"))
+    credit_line_id: Mapped[int | None] = mapped_column(ForeignKey("invoice_lines.id"))  # credit notes: the line credited
     invoice: Mapped[Invoice] = relationship(back_populates="lines")
     product: Mapped[Product | None] = relationship(lazy="joined")
 
@@ -786,6 +787,9 @@ class Payment(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    voided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    void_reason: Mapped[str | None] = mapped_column(String(200))
     partner: Mapped[Partner] = relationship(lazy="joined")
     allocations: Mapped[list["PaymentAllocation"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
     __table_args__ = (CheckConstraint("amount > 0", name="ck_payments_amount"),
@@ -870,6 +874,7 @@ class StockCountLine(Base):
     lot_id: Mapped[int | None] = mapped_column(ForeignKey("lots.id"))
     expected_qty: Mapped[Decimal] = mapped_column(QTY, default=0)
     counted_qty: Mapped[Decimal | None] = mapped_column(QTY)
+    system_qty: Mapped[Decimal | None] = mapped_column(QTY)  # what the system had at the moment of counting
     counted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     counted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     location: Mapped[Location] = relationship(lazy="joined")

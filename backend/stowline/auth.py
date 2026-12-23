@@ -95,10 +95,17 @@ def current_session(request: Request, db: Session = Depends(get_db)) -> UserSess
     return sess
 
 
-def require_user(sess: UserSession | None = Depends(current_session)) -> User:
+def signed_in_user(sess: UserSession | None = Depends(current_session)) -> User:
+    """Signed in, even if a temporary password still has to be changed. Only for changing that password."""
     if sess is None:
         raise HTTPException(401, "Please sign in.")
     return sess.user
+
+
+def require_user(user: User = Depends(signed_in_user)) -> User:
+    if user.must_change_password:
+        raise HTTPException(403, "Choose your own password first. The one you signed in with is temporary.")
+    return user
 
 
 def need(perm: str):

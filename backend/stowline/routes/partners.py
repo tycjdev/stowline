@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from stowline import audit
 from stowline.auth import need, require_user
 from stowline.db import get_db
-from stowline.models import INCOTERMS, Currency, Invoice, Partner, SupplierBill, Tax, User
+from stowline.models import INCOTERMS, Currency, Invoice, Partner, Payment, PaymentAllocation, SupplierBill, Tax, User
 from stowline.money import next_doc_number
 from stowline.routes.common import clean_email, clean_text, iso, num
 
@@ -27,6 +27,18 @@ def partner_out(p: Partner, balance=None) -> dict:
             "created_at": iso(p.created_at), "balance": balance}
 
 
+def unapplied_payments(db: Session, direction: str, partner_id: int | None = None) -> list[tuple[Payment, Decimal]]:
+    """Payments with money not yet set against an invoice or bill, and how much."""
+    used = (select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount).label("used"))
+            .group_by(PaymentAllocation.payment_id).subquery())
+    left = Payment.amount - func.coalesce(used.c.used, 0)
+    stmt = select(Payment, left).outerjoin(used, used.c.payment_id == Payment.id).where(
+        Payment.voided_at.is_(None), Payment.direction == direction, left > 0).order_by(Payment.id)
+    if partner_id:
+        stmt = stmt.where(Payment.partner_id == partner_id)
+    return [(p, x) for p, x in db.execute(stmt)]
+
+
 def open_balance(db: Session, partner_id: int) -> dict:
     """What the customer owes us and what we owe the supplier, in each document's currency, plus base totals."""
     ar = db.execute(select(Invoice.currency, Invoice.kind, func.sum(Invoice.total - Invoice.amount_paid),
@@ -38,7 +50,10 @@ def open_balance(db: Session, partner_id: int) -> dict:
                     .where(SupplierBill.supplier_id == partner_id, SupplierBill.status.in_(("posted", "partial")))
                     .group_by(SupplierBill.currency)).all()
     recv = sum((float(b) * (-1 if k == "credit_note" else 1) for _c, k, _a, b in ar), 0.0)
-    return {"receivable_base": round(recv, 2), "payable_base": round(sum(float(b) for _c, _a, b in ap), 2)}
+    pay = sum((float(b) for _c, _a, b in ap), 0.0)
+    recv -= sum(float(x * p.fx_rate) for p, x in unapplied_payments(db, "in", partner_id))
+    pay -= sum(float(x * p.fx_rate) for p, x in unapplied_payments(db, "out", partner_id))
+    return {"receivable_base": round(recv, 2), "payable_base": round(pay, 2)}
 
 
 @router.get("/partners")

@@ -28,7 +28,7 @@ services:
     environment:
       STOWLINE_DATABASE_URL: postgresql+psycopg://stowline:${STOWLINE_DB_PASSWORD}@db:5432/stowline
     ports:
-      - "${STOWLINE_PORT:-8080}:8080"
+      - "${STOWLINE_BIND:-127.0.0.1}:${STOWLINE_PORT:-8080}:8080"
     depends_on:
       db:
         condition: service_healthy

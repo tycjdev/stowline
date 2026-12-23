@@ -91,17 +91,23 @@ class Throttle:
         self.fails: dict[str, deque] = defaultdict(deque)
 
     def blocked(self, key: str) -> bool:
-        q = self.fails[key]
+        q = self.fails.get(key)
+        if q is None:
+            return False
         cutoff = time.monotonic() - self.window
         while q and q[0] < cutoff:
             q.popleft()
         return len(q) >= self.limit
 
     def fail(self, key: str) -> None:
+        if len(self.fails) > 20_000:  # made-up emails must not fill the memory
+            cutoff = time.monotonic() - self.window
+            self.fails = defaultdict(deque, {k: q for k, q in self.fails.items() if q and q[-1] > cutoff})
         self.fails[key].append(time.monotonic())
 
     def clear(self, key: str) -> None:
         self.fails.pop(key, None)
 
 
-login_throttle = Throttle()
+login_throttle = Throttle()  # per email and address
+email_throttle = Throttle(limit=40)  # per email, from any address

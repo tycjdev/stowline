@@ -19,7 +19,7 @@ from stowline.models import (
 from stowline.money import D, ZERO, base_currency, next_doc_number, price_line, round_to, tax_or_default, to_base, total_doc
 from stowline.routes.common import app_settings, clean_text, iso, num
 from stowline.routes.lines import LineIn, doc_money, due, line_out, money_out, set_lines
-from stowline.stock import StockError, cost4, create_operation, fmt_qty, lot_for, on_hand, post_move, virtual_location
+from stowline.stock import StockError, cost4, create_operation, fmt_qty, lock_products, lot_for, on_hand, post_move, virtual_location
 
 router = APIRouter(prefix="/api", tags=["purchasing"])
 RECEIVABLE = ("approved", "sent", "partial")
@@ -27,10 +27,18 @@ RECEIVABLE = ("approved", "sent", "partial")
 
 def _po(db: Session, pid: int, lock: bool = False) -> PurchaseOrder:
     stmt = select(PurchaseOrder).where(PurchaseOrder.id == pid)
-    po = db.scalar(stmt.with_for_update(of=PurchaseOrder) if lock else stmt)
+    po = db.scalar(stmt.with_for_update(of=PurchaseOrder).execution_options(populate_existing=True) if lock else stmt)
     if po is None:
         raise HTTPException(404, "That purchase order doesn't exist.")
     return po
+
+
+PRICES = ("fx_rate", "subtotal", "tax_total", "total")
+LINE_PRICES = ("unit_price", "discount_pct", "tax_id", "tax_name", "tax_kind", "tax_rate", "line_subtotal", "line_tax", "line_total")
+
+
+def sees_prices(user: User | None) -> bool:
+    return user is None or can(user, "costs.view") or can(user, "purchase.edit")
 
 
 def po_out(po: PurchaseOrder, user: User | None = None, full: bool = True) -> dict:
@@ -46,6 +54,11 @@ def po_out(po: PurchaseOrder, user: User | None = None, full: bool = True) -> di
         d["lines"] = [{**line_out(ln), "qty_received": num(ln.qty_received), "qty_billed": num(ln.qty_billed),
                        "qty_returned": num(ln.qty_returned), "qty_open": num(max(ZERO, ln.qty_base - ln.qty_received))}
                       for ln in lines]
+    d["prices_hidden"] = not sees_prices(user)
+    if d["prices_hidden"]:  # the warehouse needs to know what is coming, not what it costs
+        d.update(dict.fromkeys(PRICES))
+        for x in d.get("lines", []):
+            x.update(dict.fromkeys(LINE_PRICES))
     return d
 
 
@@ -65,7 +78,7 @@ class POIn(BaseModel):
     lines: list[LineIn] | None = None
 
 
-def _apply_po(db: Session, po: PurchaseOrder, body: POIn) -> None:
+def _apply_po(db: Session, po: PurchaseOrder, body: POIn, me: User) -> None:
     s = app_settings(db)
     if body.supplier_id is not None:
         sup = db.get(Partner, body.supplier_id)
@@ -80,6 +93,7 @@ def _apply_po(db: Session, po: PurchaseOrder, body: POIn) -> None:
     if body.warehouse_id is not None:
         if not db.get(Warehouse, body.warehouse_id):
             raise HTTPException(422, "Pick a warehouse.")
+        check_warehouse(me, body.warehouse_id)
         po.warehouse_id = body.warehouse_id
     for k in ("order_date", "expected_date", "payment_terms_days"):
         if k in body.model_fields_set:
@@ -137,7 +151,7 @@ def create_po(body: POIn, request: Request, db: Session = Depends(get_db), me: U
         raise HTTPException(422, "Pick a supplier and a warehouse, and add at least one line.")
     po = PurchaseOrder(number=next_doc_number(db, "PO"), status="draft", order_date=body.order_date or date.today(),
                        created_by_id=me.id, currency="", lines=[])
-    _apply_po(db, po, body)
+    _apply_po(db, po, body, me)
     db.add(po)
     db.flush()
     audit.record(db, me, "create", "purchase_order", po.id, f"Created {po.number} for {po.supplier.name}", request=request)
@@ -152,7 +166,7 @@ def get_po(pid: int, db: Session = Depends(get_db), user: User = Depends(require
     d["receipts"] = [{"id": o.id, "number": o.number, "done_at": iso(o.done_at), "reference": o.reference}
                      for o in db.scalars(select(StockOperation).where(StockOperation.source_type == "purchase_order",
                                                                       StockOperation.source_id == po.id).order_by(StockOperation.id))]
-    d["bills"] = [{"id": b.id, "number": b.number, "supplier_invoice_no": b.supplier_invoice_no, "status": b.status,
+    d["bills"] = [] if d["prices_hidden"] else [{"id": b.id, "number": b.number, "supplier_invoice_no": b.supplier_invoice_no, "status": b.status,
                    "total": num(b.total), "match_status": b.match_status, "on_hold": b.on_hold}
                   for b in db.scalars(select(SupplierBill).where(SupplierBill.purchase_order_id == po.id).order_by(SupplierBill.id))]
     d["needs_approval"] = _needs_approval(db, po)
@@ -164,7 +178,8 @@ def update_po(pid: int, body: POIn, request: Request, db: Session = Depends(get_
     po = _po(db, pid, lock=True)
     if po.status != "draft":
         raise HTTPException(409, "Only a draft can be changed. Send it back to draft first.")
-    _apply_po(db, po, body)
+    check_warehouse(me, po.warehouse_id)
+    _apply_po(db, po, body, me)
     audit.record(db, me, "update", "purchase_order", po.id, f"Changed {po.number}", request=request)
     db.commit()
     return get_po(po.id, db, me)
@@ -184,6 +199,7 @@ class ActionIn(BaseModel):
 def po_action(pid: int, body: ActionIn, request: Request, db: Session = Depends(get_db), me: User = Depends(require_user)):
     po = _po(db, pid, lock=True)
     a, now = body.action, datetime.now(UTC)
+    check_warehouse(me, po.warehouse_id)
     edit, approve = can(me, "purchase.edit"), can(me, "purchase.approve")
     if not (edit or approve):
         raise HTTPException(403, "Your role can't change purchase orders.")
@@ -270,6 +286,7 @@ def receive_po(pid: int, body: POReceiveIn, request: Request, db: Session = Depe
     supplier = virtual_location(db, "supplier")
     lines = {ln.id: ln for ln in po.lines}
     try:
+        lock_products(db, [ln.product_id for ln in po.lines])
         op = create_operation(db, "receipt", me, po.warehouse, partner=po.supplier.name,
                               reference=clean_text(body.reference, 80, "Reference") or po.number,
                               note=clean_text(body.note, 2000, "Note"))
@@ -342,6 +359,18 @@ class BillIn(BaseModel):
     prices_include_tax: bool | None = None
     notes: str | None = None
     lines: list[BillLineIn] | None = None
+
+
+def _bill(db: Session, bid: int) -> SupplierBill:
+    """Lock a bill (and first its order, whose billed quantities may change)."""
+    order_id = db.scalar(select(SupplierBill.purchase_order_id).where(SupplierBill.id == bid))
+    if order_id:
+        _po(db, order_id, lock=True)
+    b = db.scalar(select(SupplierBill).where(SupplierBill.id == bid).with_for_update(of=SupplierBill)
+                  .execution_options(populate_existing=True))
+    if b is None:
+        raise HTTPException(404, "That bill doesn't exist.")
+    return b
 
 
 @router.get("/bills")
@@ -448,9 +477,7 @@ def get_bill(bid: int, db: Session = Depends(get_db), _=Depends(need("finance.vi
 
 @router.patch("/bills/{bid}")
 def update_bill(bid: int, body: BillIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("bill.edit"))):
-    b = db.get(SupplierBill, bid)
-    if b is None:
-        raise HTTPException(404, "That bill doesn't exist.")
+    b = _bill(db, bid)
     if b.status != "draft":
         raise HTTPException(409, "A posted bill can't be changed.")
     _apply_bill(db, b, body)
@@ -464,8 +491,8 @@ def update_bill(bid: int, body: BillIn, request: Request, db: Session = Depends(
 
 @router.delete("/bills/{bid}")
 def delete_bill(bid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("bill.edit"))):
-    b = db.get(SupplierBill, bid)
-    if b is None or b.status != "draft":
+    b = _bill(db, bid)
+    if b.status != "draft":
         raise HTTPException(409, "Only a draft bill can be deleted.")
     audit.record(db, me, "delete", "bill", b.id, f"Deleted draft bill {b.supplier_invoice_no}", request=request)
     db.delete(b)
@@ -514,8 +541,8 @@ def _check_match(db: Session, b: SupplierBill) -> tuple[str, list[str]]:
 
 @router.post("/bills/{bid}/post")
 def post_bill(bid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("bill.edit"))):
-    b = db.scalar(select(SupplierBill).where(SupplierBill.id == bid).with_for_update(of=SupplierBill))
-    if b is None or b.status != "draft":
+    b = _bill(db, bid)
+    if b.status != "draft":
         raise HTTPException(409, "Only a draft bill can be posted.")
     if not b.lines:
         raise HTTPException(422, "Add at least one line.")
@@ -539,8 +566,8 @@ def post_bill(bid: int, request: Request, db: Session = Depends(get_db), me: Use
 @router.post("/bills/{bid}/release")
 def release_bill(bid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("purchase.approve"))):
     """Accept a bill's match differences so it can be paid."""
-    b = db.get(SupplierBill, bid)
-    if b is None or not b.on_hold:
+    b = _bill(db, bid)
+    if not b.on_hold:
         raise HTTPException(409, "That bill isn't on hold.")
     b.on_hold, b.variance_approved_by_id = False, me.id
     audit.record(db, me, "approve", "bill", b.id, f"Accepted the differences on bill {b.number}", request=request)
@@ -572,6 +599,7 @@ def add_landed_cost(body: LandedIn, request: Request, db: Session = Depends(get_
     code, fx, _dec = doc_money(db, body.currency, body.fx_rate)
     base_amount = to_base(body.amount, fx)
     moves = [m for m in op.moves if m.qty > 0]
+    products = lock_products(db, [m.product_id for m in moves])
     weights = {m.id: (D(m.value) if body.split_by == "value" else D(m.qty) if body.split_by == "qty"
                       else D(m.qty) * D(m.product.weight_kg or 0)) for m in moves}
     total_w = sum(weights.values(), ZERO)
@@ -581,15 +609,17 @@ def add_landed_cost(body: LandedIn, request: Request, db: Session = Depends(get_
     for i, m in enumerate(moves):
         share = left if i == len(moves) - 1 else round_to(base_amount * weights[m.id] / total_w, 2)
         left -= share
-        layer = db.scalar(select(CostLayer).where(CostLayer.move_id == m.id).with_for_update())
+        layer = db.scalar(select(CostLayer).where(CostLayer.move_id == m.id).with_for_update()
+                          .execution_options(populate_existing=True))
         in_stock_frac = (layer.remaining_qty / layer.qty) if layer and layer.qty else ZERO
-        p = db.scalar(select(Product).where(Product.id == m.product_id).with_for_update(of=Product))
+        p = products[m.product_id]
         if layer is not None:
             layer.unit_cost = cost4(layer.unit_cost + share / layer.qty)
         stocked = share * in_stock_frac
         qty_now = on_hand(db, p.id)
         if qty_now > 0:
             p.avg_cost = cost4(p.avg_cost + stocked / qty_now)
+        db.flush()
         alloc.append({"move_id": m.id, "sku": m.product.sku, "qty": num(m.qty), "amount": num(share),
                       "to_stock": num(round_to(stocked, 2)), "to_cost_of_sales": num(round_to(share - stocked, 2))})
     lc = LandedCost(number=next_doc_number(db, "LC"), operation_id=op.id,

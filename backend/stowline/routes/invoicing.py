@@ -17,6 +17,7 @@ from stowline.models import (
 )
 from stowline.money import D, ZERO, base_currency, currency, fx_for, next_doc_number, round_to
 from stowline.routes.common import app_settings, clean_text, iso, num
+from stowline.routes.partners import unapplied_payments
 from stowline.routes.lines import LineIn, doc_money, due, line_out, money_out, set_lines
 
 router = APIRouter(prefix="/api", tags=["invoicing"])
@@ -33,16 +34,50 @@ def invoice_out(inv: Invoice, full: bool = True) -> dict:
          "overdue_days": (today - inv.due_date).days if inv.due_date and inv.status in ("posted", "partial") and inv.kind == "invoice" and inv.due_date < today else 0,
          "posted_at": iso(inv.posted_at), "created_at": iso(inv.created_at), **money_out(inv)}
     if full:
-        d["lines"] = [{**line_out(ln), "so_line_id": ln.so_line_id} for ln in inv.lines]
+        d["lines"] = [{**line_out(ln), "so_line_id": ln.so_line_id, "credit_line_id": ln.credit_line_id} for ln in inv.lines]
     return d
 
 
 def _inv(db: Session, iid: int, lock: bool = False) -> Invoice:
     stmt = select(Invoice).where(Invoice.id == iid)
-    inv = db.scalar(stmt.with_for_update(of=Invoice) if lock else stmt)
+    inv = db.scalar(stmt.with_for_update(of=Invoice).execution_options(populate_existing=True) if lock else stmt)
     if inv is None:
         raise HTTPException(404, "That invoice doesn't exist.")
     return inv
+
+
+def _lock_invoices(db: Session, *ids: int) -> dict[int, Invoice]:
+    """Lock several invoices, lowest id first, so two people can't block each other."""
+    return {i: _inv(db, i, lock=True) for i in sorted(set(ids))}
+
+
+def _credited(db: Session, inv: Invoice, *, skip: int | None = None, posted_only: bool = False) -> dict[int, tuple[Decimal, Decimal]]:
+    """Quantity and amount already credited, per line of the invoice."""
+    stmt = (select(InvoiceLine.credit_line_id, func.sum(InvoiceLine.qty), func.sum(InvoiceLine.line_total))
+            .join(Invoice, InvoiceLine.invoice_id == Invoice.id)
+            .where(Invoice.credit_for_id == inv.id, InvoiceLine.credit_line_id.is_not(None)).group_by(InvoiceLine.credit_line_id))
+    if skip:
+        stmt = stmt.where(Invoice.id != skip)
+    if posted_only:
+        stmt = stmt.where(Invoice.status != "draft")
+    return {k: (q, a) for k, q, a in db.execute(stmt)}
+
+
+def _check_credit(db: Session, cn: Invoice, inv: Invoice, posted_only: bool = False) -> None:
+    """All credit notes of an invoice together can't be more than the invoice, line by line."""
+    before = _credited(db, inv, skip=cn.id, posted_only=posted_only)
+    lines = {x.id: x for x in inv.lines}
+    for x in cn.lines:
+        orig = lines.get(x.credit_line_id)
+        if orig is None:
+            raise HTTPException(422, f"“{x.description}” isn't on {inv.number}. A credit note only holds lines of its invoice.")
+        qty, amount = before.get(orig.id, (ZERO, ZERO))
+        if qty + x.qty > orig.qty:
+            raise HTTPException(409, f"“{orig.description}”: {orig.qty.normalize():f} invoiced, {qty.normalize():f} already credited. "
+                                     f"You can credit {max(ZERO, orig.qty - qty).normalize():f} more.")
+        if amount + x.line_total > orig.line_total + Decimal("0.05"):  # a few cents for rounding split credits
+            raise HTTPException(409, f"“{orig.description}”: that credits more money than was invoiced ({orig.line_total} {inv.currency}).")
+        before[orig.id] = (qty + x.qty, amount + x.line_total)
 
 
 @router.get("/invoices")
@@ -69,6 +104,7 @@ def list_invoices(q: str = "", status: str = "", kind: str = "", customer_id: in
 
 class InvoiceLineIn(LineIn):
     so_line_id: int | None = None
+    credit_line_id: int | None = None  # credit notes: the invoice line being credited
 
 
 class InvoiceIn(BaseModel):
@@ -92,6 +128,8 @@ def _apply(db: Session, inv: Invoice, body: InvoiceIn) -> None:
         if c is None or not c.is_customer:
             raise HTTPException(422, "Pick a customer.")
         if inv.customer_id != c.id:
+            if inv.sales_order_id or inv.credit_for_id:
+                raise HTTPException(422, "The customer comes from the order or invoice this was made from.")
             inv.customer_id = c.id
             inv.bill_to = c.billing_address
             inv.customer_tax_id = c.tax_id
@@ -108,6 +146,8 @@ def _apply(db: Session, inv: Invoice, body: InvoiceIn) -> None:
     inv.due_date = body.due_date if "due_date" in body.model_fields_set and body.due_date else due(inv.invoice_date, terms)
     if inv.kind == "credit_note":
         inv.due_date = None
+    if inv.credit_for_id and body.currency and body.currency != inv.currency:
+        raise HTTPException(422, "A credit note keeps the currency of its invoice.")
     code = body.currency or inv.currency or (so.currency if so else None) or c.currency
     inv.currency, inv.fx_rate, decimals = doc_money(db, code, body.fx_rate or (so.fx_rate if so and not inv.currency else None))
     if body.prices_include_tax is not None:
@@ -123,6 +163,8 @@ def _apply(db: Session, inv: Invoice, body: InvoiceIn) -> None:
                   include_tax=inv.prices_include_tax, decimals=decimals, fx_rate=inv.fx_rate, need_product=False)
         for ln, li in zip(inv.lines, body.lines, strict=True):
             ln.so_line_id = li.so_line_id
+            if inv.credit_for_id:
+                ln.credit_line_id = li.credit_line_id or ln.credit_line_id
 
 
 def _from_order(so: SalesOrder, basis: str, shipment: Shipment | None) -> list[InvoiceLineIn]:
@@ -211,10 +253,14 @@ def get_invoice(iid: int, db: Session = Depends(get_db), _=Depends(need("finance
 
 @router.patch("/invoices/{iid}")
 def update_invoice(iid: int, body: InvoiceIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("invoice.edit"))):
-    inv = _inv(db, iid, lock=True)
+    first = _inv(db, iid)
+    inv = _lock_invoices(db, *(i for i in (iid, first.credit_for_id) if i))[iid]
     if inv.status != "draft":
         raise HTTPException(409, "A posted invoice can't be changed. Issue a credit note to correct it.")
     _apply(db, inv, body)
+    if inv.credit_for_id:
+        db.flush()
+        _check_credit(db, inv, _inv(db, inv.credit_for_id))
     audit.record(db, me, "update", "invoice", inv.id, f"Changed draft {'credit note' if inv.kind == 'credit_note' else 'invoice'}", request=request)
     db.commit()
     return get_invoice(inv.id, db, me)
@@ -234,13 +280,21 @@ def delete_invoice(iid: int, request: Request, db: Session = Depends(get_db), me
 @router.post("/invoices/{iid}/post")
 def post_invoice(iid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("invoice.edit"))):
     """Give the invoice its number and make it final. Numbers come from one locked counter, so they never skip."""
-    inv = _inv(db, iid, lock=True)
+    first = _inv(db, iid)
+    so = None
+    if first.sales_order_id:  # the order first, then the invoices: the same way round as everywhere else
+        so = db.scalar(select(SalesOrder).where(SalesOrder.id == first.sales_order_id).with_for_update(of=SalesOrder)
+                       .execution_options(populate_existing=True))
+    inv = _lock_invoices(db, *(i for i in (iid, first.credit_for_id) if i))[iid]
     if inv.status != "draft":
         raise HTTPException(409, "This is already posted.")
     if not inv.lines or inv.total <= 0:
         raise HTTPException(422, "An invoice needs at least one line and a total above zero.")
-    so_lines = {ln.id: ln for ln in db.scalars(select(SalesOrderLine).where(
-        SalesOrderLine.id.in_([x.so_line_id for x in inv.lines if x.so_line_id])).with_for_update(of=SalesOrderLine))}
+    if inv.kind == "invoice" and so is not None and so.status in ("draft", "cancelled"):
+        raise HTTPException(409, f"{so.number} is {so.status}. Confirm it before posting its invoice.")
+    if inv.credit_for_id:
+        _check_credit(db, inv, _inv(db, inv.credit_for_id), posted_only=True)
+    so_lines = {ln.id: ln for ln in (so.lines if so else [])}
     sign = 1 if inv.kind == "invoice" else -1
     for x in inv.lines:
         if x.so_line_id:
@@ -252,7 +306,7 @@ def post_invoice(iid: int, request: Request, db: Session = Depends(get_db), me: 
     inv.number = next_doc_number(db, "INV" if inv.kind == "invoice" else "CN", inv.invoice_date)
     inv.status, inv.posted_at = "posted", datetime.now(UTC)
     if inv.kind == "credit_note" and inv.credit_for_id:
-        target = _inv(db, inv.credit_for_id, lock=True)
+        target = _inv(db, inv.credit_for_id)
         _apply_credit(db, inv, target, min(inv.total, target.total - target.amount_paid))
     events.emit(db, "invoice.posted" if inv.kind == "invoice" else "credit_note.posted",
                 {"id": inv.id, "number": inv.number, "customer": inv.customer.name, "total": str(inv.total), "currency": inv.currency})
@@ -281,33 +335,35 @@ def _apply_credit(db: Session, cn: Invoice, inv: Invoice, amount: Decimal) -> No
     _status(cn)
 
 
+class CreditLineIn(BaseModel):
+    invoice_line_id: int
+    qty: Decimal = Field(gt=0)
+
+
 class CreditIn(BaseModel):
     reason: str
-    lines: list[dict] | None = None  # [{invoice_line_id, qty}] for a partial credit; none = the whole invoice
+    lines: list[CreditLineIn] | None = None  # for a partial credit; none = whatever isn't credited yet
     return_id: int | None = None
 
 
 @router.post("/invoices/{iid}/credit-note")
 def credit_note(iid: int, body: CreditIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("invoice.edit"))):
     """A draft credit note against a posted invoice: all of it, or some lines and quantities."""
-    inv = _inv(db, iid)
+    inv = _inv(db, iid, lock=True)
     if inv.kind != "invoice" or inv.status not in ("posted", "partial", "paid"):
         raise HTTPException(409, "Credit notes are made from a posted invoice.")
-    already = {}
-    for cn in db.scalars(select(Invoice).where(Invoice.credit_for_id == inv.id, Invoice.status != "cancelled")):
-        for x in cn.lines:
-            already[x.so_line_id or x.description] = already.get(x.so_line_id or x.description, ZERO) + x.qty
-    wanted = {int(x["invoice_line_id"]): D(x["qty"]) for x in body.lines} if body.lines else None
+    already = _credited(db, inv)
+    wanted = {x.invoice_line_id: x.qty for x in body.lines} if body.lines else None
+    if wanted and not set(wanted) <= {x.id for x in inv.lines}:
+        raise HTTPException(422, "A line points to another invoice.")
     lines = []
     for x in inv.lines:
-        q = wanted.get(x.id, ZERO) if wanted is not None else x.qty - already.get(x.so_line_id or x.description, ZERO)
+        q = wanted.get(x.id, ZERO) if wanted is not None else x.qty - already.get(x.id, (ZERO, ZERO))[0]
         if q <= 0:
             continue
-        if q > x.qty:
-            raise HTTPException(422, f"You can't credit more than the {x.qty:f} invoiced of “{x.description}”.")
-        lines.append(InvoiceLineIn(so_line_id=x.so_line_id, product_id=x.product_id, description=x.description, qty=q,
-                                   packaging_id=x.packaging_id, unit_price=x.unit_price, discount_pct=x.discount_pct,
-                                   tax_id=x.tax_id))
+        lines.append(InvoiceLineIn(so_line_id=x.so_line_id, credit_line_id=x.id, product_id=x.product_id,
+                                   description=x.description, qty=q, packaging_id=x.packaging_id, unit_price=x.unit_price,
+                                   discount_pct=x.discount_pct, tax_id=x.tax_id))
     if not lines:
         raise HTTPException(409, "Everything on this invoice has already been credited.")
     cn = Invoice(kind="credit_note", status="draft", customer_id=inv.customer_id, sales_order_id=inv.sales_order_id,
@@ -319,6 +375,7 @@ def credit_note(iid: int, body: CreditIn, request: Request, db: Session = Depend
         raise HTTPException(422, "Say why you are crediting this invoice.")
     db.add(cn)
     db.flush()
+    _check_credit(db, cn, inv)
     if body.return_id:
         from stowline.models import Return
         r = db.get(Return, body.return_id)
@@ -336,8 +393,8 @@ class ApplyCreditIn(BaseModel):
 
 @router.post("/invoices/{iid}/apply-credit")
 def apply_credit(iid: int, body: ApplyCreditIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("payments.edit"))):
-    cn = _inv(db, iid, lock=True)
-    inv = _inv(db, body.invoice_id, lock=True)
+    docs = _lock_invoices(db, iid, body.invoice_id)
+    cn, inv = docs[iid], docs[body.invoice_id]
     if cn.kind != "credit_note" or cn.status not in ("posted", "partial"):
         raise HTTPException(409, "Pick a posted credit note with credit left.")
     if inv.kind != "invoice" or inv.status not in ("posted", "partial") or inv.customer_id != cn.customer_id:
@@ -353,10 +410,11 @@ def apply_credit(iid: int, body: ApplyCreditIn, request: Request, db: Session = 
 
 
 def payment_out(p: Payment) -> dict:
-    allocated = sum((a.amount for a in p.allocations), ZERO)
+    left = ZERO if p.voided_at else p.amount - sum((a.amount for a in p.allocations), ZERO)
     return {"id": p.id, "number": p.number, "direction": p.direction, "partner_id": p.partner_id, "partner": p.partner.name,
             "date": iso(p.payment_date), "amount": num(p.amount), "currency": p.currency, "fx_rate": num(p.fx_rate),
-            "method": p.method, "reference": p.reference, "notes": p.notes, "unallocated": num(p.amount - allocated),
+            "method": p.method, "reference": p.reference, "notes": p.notes, "unallocated": num(left),
+            "voided_at": iso(p.voided_at), "void_reason": p.void_reason,
             "allocations": [{"invoice_id": a.invoice_id, "bill_id": a.bill_id, "amount": num(a.amount)} for a in p.allocations],
             "created_at": iso(p.created_at)}
 
@@ -396,6 +454,47 @@ class PaymentIn(BaseModel):
 METHODS = ("bank", "cash", "card", "cheque", "e-wallet", "other")
 
 
+def _open_docs(db: Session, direction: str, partner_id: int, code: str) -> list:
+    """The partner's open invoices (money in) or bills (money out) in this currency, locked, oldest due first."""
+    if direction == "in":
+        stmt = select(Invoice).where(Invoice.customer_id == partner_id, Invoice.kind == "invoice", Invoice.currency == code,
+                                     Invoice.status.in_(("posted", "partial"))).order_by(Invoice.id).with_for_update(of=Invoice)
+    else:
+        stmt = select(SupplierBill).where(SupplierBill.supplier_id == partner_id, SupplierBill.currency == code,
+                                          SupplierBill.status.in_(("posted", "partial"))
+                                          ).order_by(SupplierBill.id).with_for_update(of=SupplierBill)
+    docs = db.scalars(stmt.execution_options(populate_existing=True))
+    return sorted(docs, key=lambda d: (d.due_date or date.max, d.id))
+
+
+def _allocate(db: Session, pay: Payment, docs: list, plan: list[tuple[int | None, Decimal | None]] | None, left: Decimal,
+              partner: str) -> Decimal:
+    """Set a payment against documents: the ones in the plan, or the oldest first. Returns what is left over."""
+    word, by_id, auto = "invoice" if pay.direction == "in" else "bill", {d.id: d for d in docs}, plan is None
+    for doc_id, amt in ([(d.id, None) for d in docs] if auto else plan):
+        doc = by_id.get(doc_id)
+        if doc is None:
+            raise HTTPException(422, f"Pick an open {word} of {partner} in {pay.currency}.")
+        if pay.direction == "out" and doc.on_hold:
+            if auto:
+                continue
+            raise HTTPException(409, f"Bill {doc.number} is on hold for match differences. Accept them first.")
+        open_amt = doc.total - doc.amount_paid
+        if amt is not None and amt > open_amt:
+            raise HTTPException(422, f"{doc.number} only has {open_amt} left to pay.")
+        if amt is not None and amt > left:
+            raise HTTPException(422, f"Only {left} {pay.currency} of this payment is left to use.")
+        take = min(open_amt, left) if amt is None else amt
+        if take <= 0:
+            continue
+        db.add(PaymentAllocation(payment_id=pay.id, invoice_id=doc.id if pay.direction == "in" else None,
+                                 bill_id=doc.id if pay.direction == "out" else None, amount=take))
+        doc.amount_paid += take
+        _status(doc)
+        left -= take
+    return left
+
+
 @router.post("/payments")
 def record_payment(body: PaymentIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("payments.edit"))):
     if body.direction not in ("in", "out"):
@@ -405,7 +504,11 @@ def record_payment(body: PaymentIn, request: Request, db: Session = Depends(get_
     partner = db.get(Partner, body.partner_id)
     if partner is None:
         raise HTTPException(422, "Pick who paid or who was paid.")
-    code = currency(db, body.currency or partner.currency).code
+    cur = currency(db, body.currency or partner.currency)
+    code = cur.code
+    if round_to(body.amount, cur.decimals) != body.amount:
+        raise HTTPException(422, f"{code} amounts have at most {cur.decimals} decimals.")
+    docs = _open_docs(db, body.direction, partner.id, code)
     pay = Payment(number=next_doc_number(db, "PAY", body.payment_date), direction=body.direction, partner_id=partner.id,
                   payment_date=body.payment_date or date.today(), amount=body.amount, currency=code,
                   fx_rate=fx_for(db, code, body.fx_rate), method=body.method,
@@ -413,42 +516,9 @@ def record_payment(body: PaymentIn, request: Request, db: Session = Depends(get_
                   created_by_id=me.id)
     db.add(pay)
     db.flush()
-    left = body.amount
-    if body.direction == "in":
-        docs = {i.id: i for i in db.scalars(select(Invoice).where(Invoice.customer_id == partner.id, Invoice.kind == "invoice",
-                                                                  Invoice.status.in_(("posted", "partial")), Invoice.currency == code)
-                                            .order_by(Invoice.due_date, Invoice.id).with_for_update(of=Invoice))}
-    else:
-        docs = {b.id: b for b in db.scalars(select(SupplierBill).where(SupplierBill.supplier_id == partner.id,
-                                                                       SupplierBill.status.in_(("posted", "partial")),
-                                                                       SupplierBill.currency == code)
-                                            .order_by(SupplierBill.due_date, SupplierBill.id).with_for_update(of=SupplierBill))}
     plan = ([(a.invoice_id if body.direction == "in" else a.bill_id, a.amount) for a in body.allocations]
-            if body.allocations is not None else [(k, None) for k in docs])
-    for doc_id, amt in plan:
-        doc = docs.get(doc_id)
-        if doc is None:
-            raise HTTPException(422, f"Each allocation needs an open {'invoice' if body.direction == 'in' else 'bill'} "
-                                     f"of {partner.name} in {code}.")
-        if body.direction == "out" and doc.on_hold:
-            if body.allocations is None:
-                continue
-            raise HTTPException(409, f"Bill {doc.number} is on hold for match differences. Accept them first.")
-        open_amt = doc.total - doc.amount_paid
-        take = min(open_amt, left, amt if amt is not None else open_amt)
-        if amt is not None and amt > open_amt:
-            raise HTTPException(422, f"{doc.number} only has {open_amt} left to pay.")
-        if take <= 0:
-            continue
-        db.add(PaymentAllocation(payment_id=pay.id, invoice_id=doc.id if body.direction == "in" else None,
-                                 bill_id=doc.id if body.direction == "out" else None, amount=take))
-        doc.amount_paid += take
-        _status(doc)
-        left -= take
-        if left <= 0:
-            break
-    if left < 0:
-        raise HTTPException(422, "The allocations add up to more than the payment.")
+            if body.allocations is not None else None)
+    _allocate(db, pay, docs, plan, body.amount, partner.name)
     db.flush()
     db.refresh(pay)
     events.emit(db, "payment.recorded", {"id": pay.id, "number": pay.number, "direction": pay.direction,
@@ -458,6 +528,73 @@ def record_payment(body: PaymentIn, request: Request, db: Session = Depends(get_
                  f"{'from' if pay.direction == 'in' else 'to'} {partner.name}", request=request)
     db.commit()
     return payment_out(pay)
+
+
+def _payment(db: Session, pid: int) -> Payment:
+    p = db.scalar(select(Payment).where(Payment.id == pid).with_for_update(of=Payment).execution_options(populate_existing=True))
+    if p is None:
+        raise HTTPException(404, "That payment doesn't exist.")
+    if p.voided_at:
+        raise HTTPException(409, f"{p.number} was voided.")
+    return p
+
+
+@router.get("/payments/{pid}")
+def get_payment(pid: int, db: Session = Depends(get_db), _=Depends(need("finance.view"))):
+    p = db.get(Payment, pid)
+    if p is None:
+        raise HTTPException(404, "That payment doesn't exist.")
+    return payment_out(p)
+
+
+class UsePaymentIn(BaseModel):
+    invoice_id: int | None = None
+    bill_id: int | None = None
+    amount: Decimal | None = Field(default=None, gt=0)  # none = as much as fits
+
+
+@router.post("/payments/{pid}/allocate")
+def allocate_payment(pid: int, body: UsePaymentIn, request: Request, db: Session = Depends(get_db),
+                     me: User = Depends(need("payments.edit"))):
+    """Use what is left of an advance payment. With no invoice or bill named, the oldest open ones are paid first."""
+    p = _payment(db, pid)
+    left = p.amount - sum((a.amount for a in p.allocations), ZERO)
+    if left <= 0:
+        raise HTTPException(409, f"All of {p.number} is already used.")
+    doc_id = body.invoice_id if p.direction == "in" else body.bill_id
+    after = _allocate(db, p, _open_docs(db, p.direction, p.partner_id, p.currency),
+                      [(doc_id, body.amount)] if doc_id else None, left, p.partner.name)
+    if after == left:
+        raise HTTPException(409, f"{p.partner.name} has no open {'invoice' if p.direction == 'in' else 'bill'} in {p.currency}.")
+    audit.record(db, me, "update", "payment", p.id, f"{p.number}: used {left - after} {p.currency}", request=request)
+    db.commit()
+    db.refresh(p)
+    return payment_out(p)
+
+
+class VoidIn(BaseModel):
+    reason: str = ""
+
+
+@router.post("/payments/{pid}/void")
+def void_payment(pid: int, body: VoidIn, request: Request, db: Session = Depends(get_db), me: User = Depends(need("payments.edit"))):
+    """Undo a payment entered by mistake. It stays on the list as voided and its invoices or bills are open again."""
+    p = _payment(db, pid)
+    cls, key = (Invoice, "invoice_id") if p.direction == "in" else (SupplierBill, "bill_id")
+    docs = {d.id: d for d in db.scalars(select(cls).where(cls.id.in_([getattr(a, key) for a in p.allocations])).order_by(cls.id)
+                                        .with_for_update(of=cls).execution_options(populate_existing=True))}
+    for a in p.allocations:
+        doc = docs[getattr(a, key)]
+        doc.amount_paid -= a.amount
+        _status(doc)
+    freed = ", ".join(d.number for d in docs.values())
+    p.allocations.clear()
+    p.voided_at, p.voided_by_id = datetime.now(UTC), me.id
+    p.void_reason = clean_text(body.reason, 200, "Reason") or None
+    audit.record(db, me, "void", "payment", p.id, f"Voided {p.number} ({p.amount} {p.currency}, {p.partner.name})"
+                 + (f"; open again: {freed}" if freed else ""), request=request)
+    db.commit()
+    return payment_out(p)
 
 
 # ---------------------------------------------------------------- aging
@@ -488,6 +625,13 @@ def aging(side: str = "receivable", as_of: date | None = None, db: Session = Dep
         key = next(b[0] for b in BUCKETS if (b[1] is None and days <= 0) or (b[1] is not None and days >= b[1] and (b[2] is None or days <= b[2])))
         r[key] += open_base
         r["total"] += open_base
+        r["documents"] += 1
+    for p, left in unapplied_payments(db, "in" if side == "receivable" else "out"):  # paid in advance: owed the other way
+        r = rows.setdefault(p.partner_id, {"partner_id": p.partner_id, "partner": p.partner.name, "total": ZERO,
+                                           **{b[0]: ZERO for b in BUCKETS}, "documents": 0})
+        base = round_to(left * D(p.fx_rate), 2)
+        r["current"] -= base
+        r["total"] -= base
         r["documents"] += 1
     out = sorted(rows.values(), key=lambda r: -r["total"])
     totals = {b[0]: num(sum((r[b[0]] for r in out), ZERO)) for b in BUCKETS}

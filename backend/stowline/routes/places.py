@@ -69,7 +69,7 @@ def _clean_wh(body: WarehouseIn) -> dict:
         if k in data:
             data[k] = clean_text(data[k], n, k.capitalize())
     if "country" in data:
-        data["country"] = clean_text(data["country"], 2, "Country").upper() or "PH"
+        data["country"] = clean_text(data["country"], 2, "Country").upper() or "US"
     if "gln" in data:
         v = (data["gln"] or "").strip()
         if v and not (len(v) == 13 and gs1.valid_gtin(v)):

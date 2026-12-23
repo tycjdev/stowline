@@ -10,10 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from stowline import audit, events, gs1
-from stowline.auth import can, need
+from stowline.auth import can, check_warehouse, need
 from stowline.db import get_db
 from stowline.models import (
     ROLES, ApiKey, Category, Location, Partner, Product, Uom, User, Warehouse, Webhook, WebhookDelivery,
@@ -21,7 +22,7 @@ from stowline.models import (
 from stowline.money import next_doc_number
 from stowline.routes.common import app_settings, iso
 from stowline.security import hash_password, hash_token
-from stowline.stock import StockError, create_operation, lot_for, post_move, virtual_location
+from stowline.stock import StockError, create_operation, lock_products, lot_for, post_move, virtual_location
 
 router = APIRouter(prefix="/api", tags=["import and integrations"])
 
@@ -66,6 +67,12 @@ def _yes(v: str) -> bool:
     return (v or "").strip().lower() in ("yes", "y", "true", "1", "x")
 
 
+def _int(v: str, what: str) -> int:
+    if not v.isdigit() or len(v) > 9:
+        raise ValueError(f"{what} “{v}” is not a whole number")
+    return int(v)
+
+
 def _dec(v: str, what: str):
     v = (v or "").strip().replace(",", "")
     if not v:
@@ -73,6 +80,8 @@ def _dec(v: str, what: str):
     try:
         d = Decimal(v)
     except InvalidOperation:
+        raise ValueError(f"{what} “{v}” is not a number")
+    if not d.is_finite():
         raise ValueError(f"{what} “{v}” is not a number")
     if d < 0:
         raise ValueError(f"{what} can't be negative")
@@ -94,13 +103,15 @@ def run_import(kind: str, body: ImportIn, request: Request, db: Session = Depend
     reader = csv.DictReader(io.StringIO(text), dialect=dialect)
     if not reader.fieldnames or not {"sku", "name", "code", "warehouse"} & {f.strip().lower() for f in reader.fieldnames}:
         raise HTTPException(422, "The first row must hold the column names. Download the template to see them.")
-    rows = [{(k or "").strip().lower(): (v or "").strip() for k, v in r.items()} for r in reader]
+    rows = [{(k or "").strip().lower(): (v if isinstance(v, str) else "").strip() for k, v in r.items()} for r in reader]
     if len(rows) > 20000:
         raise HTTPException(422, "Import at most 20,000 rows at a time.")
     errors, created, updated = [], 0, 0
     handler = {"products": _import_product, "partners": _import_partner, "locations": _import_location,
                "opening_stock": None}[kind]
     op = None
+    if kind == "opening_stock":
+        lock_products(db, db.scalars(select(Product.id).where(Product.sku.in_({r.get("sku", "").upper() for r in rows}))).all())
     for n, r in enumerate(rows, start=2):
         if not any(r.values()):
             continue
@@ -117,6 +128,12 @@ def run_import(kind: str, body: ImportIn, request: Request, db: Session = Depend
                     updated += not is_new
         except (ValueError, StockError) as e:
             errors.append({"row": n, "error": str(e)})
+        except HTTPException as e:
+            errors.append({"row": n, "error": str(e.detail)})
+        except IntegrityError:
+            errors.append({"row": n, "error": "a code, barcode or GTIN in this row is already used by something else"})
+        except DataError:
+            errors.append({"row": n, "error": "a value is too long, too big or not allowed"})
         if len(errors) >= 50:
             break
     if errors or body.dry_run:
@@ -161,7 +178,7 @@ def _import_product(db: Session, r: dict) -> bool:
     if new:
         p.tracking = tracking
     p.track_expiry = _yes(r.get("track_expiry", ""))
-    p.shelf_life_days = int(r["shelf_life_days"]) if r.get("shelf_life_days", "").isdigit() else None
+    p.shelf_life_days = _int(r["shelf_life_days"], "shelf_life_days") if r.get("shelf_life_days") else None
     if (r.get("costing_method") or p.costing_method) not in ("fifo", "average"):
         raise ValueError("costing_method is fifo or average")
     for k in ("standard_cost", "sale_price", "reorder_point", "reorder_qty", "weight_kg"):
@@ -196,7 +213,7 @@ def _import_partner(db: Session, r: dict) -> bool:
             raise ValueError(f"currency {r['currency']} isn't set up in Settings")
         p.currency = r["currency"].upper()
     if r.get("payment_terms_days"):
-        p.payment_terms_days = int(r["payment_terms_days"])
+        p.payment_terms_days = _int(r["payment_terms_days"], "payment_terms_days")
     db.flush()
     return new
 
@@ -218,7 +235,7 @@ def _import_location(db: Session, r: dict) -> bool:
         db.add(loc)
     loc.name, loc.role, loc.zone = r.get("name", "")[:120], role, (r.get("zone") or "").upper() or None
     if r.get("pick_sequence"):
-        loc.pick_sequence = int(r["pick_sequence"])
+        loc.pick_sequence = _int(r["pick_sequence"], "pick_sequence")
     db.flush()
     return new
 
@@ -231,10 +248,14 @@ def _import_stock(db: Session, r: dict, op, me: User) -> None:
     loc = db.scalar(select(Location).where(Location.warehouse_id == (w.id if w else 0), Location.code == r.get("location", "").upper()))
     if loc is None:
         raise ValueError(f"no location {r.get('warehouse')}/{r.get('location')}")
+    check_warehouse(me, w.id)
     qty = _dec(r.get("qty"), "qty")
     if not qty:
         raise ValueError("qty is required")
-    exp = date.fromisoformat(r["expiry_date"]) if r.get("expiry_date") else None
+    try:
+        exp = date.fromisoformat(r["expiry_date"]) if r.get("expiry_date") else None
+    except ValueError:
+        raise ValueError(f"expiry_date “{r['expiry_date']}” should look like 2027-03-31")
     adj = virtual_location(db, "adjustment")
     if p.tracking == "serial":
         raise ValueError("load serialised products by receiving them, one serial number per item")
@@ -372,3 +393,14 @@ def test_hook(hid: int, db: Session = Depends(get_db), me: User = Depends(need("
     events.deliver_due()
     db.expire_all()
     return hook_out(h, db)
+
+
+@router.post("/webhooks/{hid}/deliveries/{did}/resend")
+def resend(hid: int, did: int, db: Session = Depends(get_db), _=Depends(need("integrations"))):
+    """Queue a delivery again, for example after the other system was down for a day."""
+    d = db.get(WebhookDelivery, did)
+    if d is None or d.webhook_id != hid:
+        raise HTTPException(404, "That delivery doesn't exist.")
+    d.status, d.attempts, d.next_attempt_at = "pending", 0, datetime.now(UTC)
+    db.commit()
+    return hook_out(db.get(Webhook, hid), db)

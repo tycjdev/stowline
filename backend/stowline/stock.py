@@ -135,6 +135,25 @@ def to_base_qty(product: Product, qty, packaging_id: int | None) -> tuple[Decima
 # ---------------------------------------------------------------- balances
 
 
+def lock_products(db: Session, product_ids) -> dict[int, Product]:
+    """Lock these products until the end of the transaction, always in the same order.
+
+    Everything that changes stock, reservations or cost layers of a product holds this lock first, so two people
+    working on the same goods wait for each other instead of reading old numbers, and operations with several
+    products can't block each other in a circle. Rows are read again after the lock is taken."""
+    ids = sorted({int(i) for i in product_ids if i})
+    if not ids:
+        return {}
+    db.flush()
+    rows = db.scalars(select(Product).where(Product.id.in_(ids)).order_by(Product.id)
+                      .with_for_update(of=Product, key_share=True).execution_options(populate_existing=True))
+    return {p.id: p for p in rows}
+
+
+def is_expired(lot: Lot | None, on: date | None = None) -> bool:
+    return bool(lot and lot.expiry_date and lot.expiry_date < (on or date.today()))
+
+
 def _quant(db: Session, product_id: int, location_id: int, lot_id: int | None, create: bool, at: datetime | None):
     key = [StockQuant.product_id == product_id, StockQuant.location_id == location_id,
            StockQuant.lot_id.is_(None) if lot_id is None else StockQuant.lot_id == lot_id]
@@ -142,7 +161,8 @@ def _quant(db: Session, product_id: int, location_id: int, lot_id: int | None, c
         db.execute(pg_insert(StockQuant).values(product_id=product_id, location_id=location_id, lot_id=lot_id, qty=0,
                                                 reserved_qty=0, in_date=at or datetime.now(UTC))
                    .on_conflict_do_nothing())
-    return db.scalar(select(StockQuant).where(*key).with_for_update())
+    db.flush()  # the read below replaces what is in memory, so changes made so far must be written first
+    return db.scalar(select(StockQuant).where(*key).with_for_update().execution_options(populate_existing=True))
 
 
 def on_hand(db: Session, product_id: int, lot_id: int | None = None, warehouse_id: int | None = None) -> Decimal:
@@ -157,8 +177,10 @@ def on_hand(db: Session, product_id: int, lot_id: int | None = None, warehouse_i
 def _consume_layers(db: Session, product: Product, qty: Decimal) -> Decimal:
     """Use up the oldest cost layers; return the total cost of qty."""
     total, left = ZERO, qty
+    db.flush()
     layers = db.scalars(select(CostLayer).where(CostLayer.product_id == product.id, CostLayer.remaining_qty > 0)
-                        .order_by(CostLayer.created_at, CostLayer.id).with_for_update())
+                        .order_by(CostLayer.created_at, CostLayer.id).with_for_update()
+                        .execution_options(populate_existing=True))
     for layer in layers:
         take = min(layer.remaining_qty, left)
         layer.remaining_qty -= take
@@ -180,7 +202,7 @@ def post_move(db: Session, op: StockOperation, product: Product, qty, from_loc: 
               release_reserved=None, po_line_id: int | None = None, so_line_id: int | None = None) -> StockMove:
     qty = D(qty)
     at = at or datetime.now(UTC)
-    product = db.scalar(select(Product).where(Product.id == product.id).with_for_update(of=Product)) or product
+    product = lock_products(db, [product.id]).get(product.id, product)
     if qty <= 0:
         raise StockError("Quantities must be more than zero.")
     if qty.quantize(Decimal(1).scaleb(-product.uom.decimals)) != qty:
@@ -208,6 +230,10 @@ def post_move(db: Session, op: StockOperation, product: Product, qty, from_loc: 
         if dst_in and not src_in and on_hand(db, product.id, lot.id) > 0:
             raise StockError(f"Serial number {lot.code} of {product.sku} is already in stock.")
 
+    if to_loc.usage == "customer" and is_expired(lot, at.date()):
+        raise StockError(f"{product.sku} lot {lot.code} expired on {lot.expiry_date.isoformat()}, so it can't go to a customer. "
+                         "Pick another lot, or scrap this one.")
+
     lot_id = lot.id if lot else None
     if src_in:
         quant = _quant(db, product.id, from_loc.id, lot_id, create=False, at=at)
@@ -216,7 +242,8 @@ def post_move(db: Session, op: StockOperation, product: Product, qty, from_loc: 
         available = (quant.qty - quant.reserved_qty) if quant else ZERO
         if available < qty:
             what = f"{product.sku}" + (f" lot {lot.code}" if lot else "")
-            raise StockError(f"Only {fmt_qty(available)} {product.uom.symbol} of {what} available at {from_loc.full_code}.")
+            raise StockError(f"Only {fmt_qty(available)} {product.uom.symbol} of {what} available at {from_loc.full_code}."
+                             + (f" Another {fmt_qty(quant.reserved_qty)} is held for sales orders." if quant and quant.reserved_qty else ""))
 
     # valuation
     value = ZERO
@@ -276,9 +303,11 @@ def reserve(db: Session, product_id: int, location_id: int, lot_id: int | None, 
     if q is None or q.qty - q.reserved_qty < qty:
         raise StockError("That stock is no longer free to reserve. Try again.")
     q.reserved_qty += qty
+    db.flush()
 
 
 def unreserve(db: Session, product_id: int, location_id: int, lot_id: int | None, qty: Decimal) -> None:
     q = _quant(db, product_id, location_id, lot_id, create=False, at=None)
     if q is not None:
         q.reserved_qty -= min(qty, q.reserved_qty)
+        db.flush()

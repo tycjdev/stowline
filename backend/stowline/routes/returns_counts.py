@@ -13,12 +13,12 @@ from stowline.auth import check_warehouse, need, require_user
 from stowline.db import get_db
 from stowline.models import (
     Location, Lot, Partner, Product, PurchaseOrder, PurchaseOrderLine, Return, ReturnLine, SalesOrder, SalesOrderLine,
-    StockCount, StockCountLine, StockMove, StockOperation, StockQuant, User, Warehouse,
+    Invoice, StockCount, StockCountLine, StockMove, StockOperation, StockQuant, User, Warehouse,
 )
 from stowline.money import D, ZERO, next_doc_number
 from stowline.routes.common import clean_text, iso, num
-from stowline.routes.stock import op_out
-from stowline.stock import StockError, create_operation, fmt_qty, lot_for, post_move, virtual_location
+from stowline.routes.stock import allocate, op_out
+from stowline.stock import StockError, create_operation, fmt_qty, lock_products, lot_for, post_move, virtual_location
 
 router = APIRouter(prefix="/api", tags=["returns, counts, transit"])
 
@@ -41,6 +41,44 @@ def return_out(r: Return) -> dict:
                        "uom": ln.product.uom.symbol, "tracking": ln.product.tracking, "lot_code": ln.lot_code,
                        "qty": num(ln.qty), "disposition": ln.disposition, "location_id": ln.location_id,
                        "so_line_id": ln.so_line_id, "po_line_id": ln.po_line_id} for ln in r.lines]}
+
+
+def _codes(p: Product, text: str | None) -> list[str | None]:
+    """The lot, or the serial numbers one by one."""
+    if p.tracking == "serial":
+        return [s.strip() for s in (text or "").replace(",", "\n").split("\n") if s.strip()]
+    return [text]
+
+
+def _check_returnable(db: Session, kind: str, lines, skip_return_id: int | None = None) -> None:
+    """Lock the order lines and refuse to take back more than was shipped (or send back more than was received),
+    counting this return and every other open one."""
+    cls, col, done = ((SalesOrderLine, ReturnLine.so_line_id, "qty_shipped") if kind == "customer"
+                      else (PurchaseOrderLine, ReturnLine.po_line_id, "qty_received"))
+    wanted: dict[int, Decimal] = {}
+    for ln in lines:
+        key = ln.so_line_id if kind == "customer" else ln.po_line_id
+        if key:
+            wanted[key] = wanted.get(key, ZERO) + ln.qty
+    if not wanted:
+        return
+    parent = SalesOrder if kind == "customer" else PurchaseOrder  # the orders first, like picking and receiving do
+    db.scalars(select(parent.id).where(parent.id.in_(select(cls.order_id).where(cls.id.in_(wanted)))).order_by(parent.id)
+               .with_for_update()).all()
+    rows = {x.id: x for x in db.scalars(select(cls).where(cls.id.in_(wanted)).order_by(cls.id).with_for_update(of=cls)
+                                        .execution_options(populate_existing=True))}
+    pending = select(col, func.sum(ReturnLine.qty)).join(Return, ReturnLine.return_id == Return.id).where(
+        col.in_(wanted), Return.status == "open").group_by(col)
+    if skip_return_id:
+        pending = pending.where(Return.id != skip_return_id)
+    other = dict(db.execute(pending).all())
+    for key, qty in wanted.items():
+        x = rows[key]
+        left = getattr(x, done) - x.qty_returned - (other.get(key, ZERO) if skip_return_id is None else ZERO)
+        if qty > left:
+            word = "shipped" if kind == "customer" else "received"
+            raise HTTPException(422, f"{x.product.sku}: only {fmt_qty(max(ZERO, left))} {word} and not yet returned"
+                                     + (" (another open return already covers the rest)." if other.get(key) and skip_return_id is None else "."))
 
 
 class ReturnLineIn(BaseModel):
@@ -100,11 +138,18 @@ def create_return(body: ReturnIn, request: Request, db: Session = Depends(get_db
             sl = db.get(SalesOrderLine, li.so_line_id)
             if sl is None or (so and sl.order_id != so.id) or sl.product_id != p.id:
                 raise HTTPException(422, "A line points to another order.")
-            if sl.qty_returned + li.qty > sl.qty_shipped:
-                raise HTTPException(422, f"{p.sku}: only {fmt_qty(sl.qty_shipped - sl.qty_returned)} shipped and not yet returned.")
+        if li.po_line_id:
+            pl = db.get(PurchaseOrderLine, li.po_line_id)
+            if pl is None or (po and pl.order_id != po.id) or pl.product_id != p.id:
+                raise HTTPException(422, "A line points to another order.")
+        if li.location_id:
+            at = db.get(Location, li.location_id)
+            if at is None or at.warehouse_id != wh_id:
+                raise HTTPException(422, "Pick a location in the warehouse of the return.")
         r.lines.append(ReturnLine(product_id=p.id, qty=li.qty, lot_code=(li.lot_code or "").strip() or None,
                                   disposition=li.disposition, location_id=li.location_id, so_line_id=li.so_line_id,
                                   po_line_id=li.po_line_id))
+    _check_returnable(db, body.kind, body.lines)
     db.add(r)
     db.flush()
     audit.record(db, me, "create", "return", r.id, f"{r.number}: {r.kind} return, {partner.name}", request=request)
@@ -120,6 +165,18 @@ def get_return(rid: int, db: Session = Depends(get_db), _=Depends(require_user))
     return return_out(r)
 
 
+@router.post("/returns/{rid}/cancel")
+def cancel_return(rid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("returns.edit"))):
+    r = db.scalar(select(Return).where(Return.id == rid).with_for_update(of=Return))
+    if r is None or r.status != "open":
+        raise HTTPException(409, "Only an open return can be cancelled.")
+    check_warehouse(me, r.warehouse_id)
+    r.status = "cancelled"
+    audit.record(db, me, "cancel", "return", r.id, f"{r.number}: cancelled", request=request)
+    db.commit()
+    return return_out(r)
+
+
 @router.post("/returns/{rid}/process")
 def process_return(rid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(need("returns.edit"))):
     """Customer return: book the goods in (to stock, quarantine or scrap). Supplier return: send them out."""
@@ -128,7 +185,9 @@ def process_return(rid: int, request: Request, db: Session = Depends(get_db), me
         raise HTTPException(409, "Only an open return can be processed.")
     check_warehouse(me, r.warehouse_id)
     wh = db.get(Warehouse, r.warehouse_id)
+    _check_returnable(db, r.kind, r.lines, skip_return_id=r.id)
     try:
+        lock_products(db, [ln.product_id for ln in r.lines])
         op = create_operation(db, "return", me, wh, partner=r.partner.name, reference=r.number, note=r.reason)
         op.source_type, op.source_id = "return", r.id
         if r.kind == "customer":
@@ -146,8 +205,7 @@ def process_return(rid: int, request: Request, db: Session = Depends(get_db), me
                     last = db.scalar(select(StockMove).where(StockMove.so_line_id == ln.so_line_id, StockMove.kind == "shipment")
                                      .order_by(StockMove.id.desc()))
                     cost = last.unit_cost if last else cost
-                lots = ([s.strip() for s in (ln.lot_code or "").replace(",", "\n").split("\n") if s.strip()]
-                        if p.tracking == "serial" else [ln.lot_code])
+                lots = _codes(p, ln.lot_code)
                 if p.tracking == "serial" and Decimal(len(lots)) != ln.qty:
                     raise StockError(f"{p.sku}: enter the {fmt_qty(ln.qty)} serial numbers coming back.")
                 for code in lots:
@@ -163,13 +221,14 @@ def process_return(rid: int, request: Request, db: Session = Depends(get_db), me
             supplier = virtual_location(db, "supplier")
             for ln in r.lines:
                 p = db.get(Product, ln.product_id)
-                src = db.get(Location, ln.location_id) if ln.location_id else None
-                lot = lot_for(db, p, ln.lot_code, create=False) if p.tracking != "none" else None
-                if src is None:
-                    from stowline.routes.stock import allocate
-                    plan = allocate(db, p, ln.qty, warehouse_id=wh.id, lot_id=lot.id if lot else None)
-                else:
-                    plan = [(db.scalar(select(StockQuant).where(StockQuant.location_id == src.id, StockQuant.product_id == p.id)), ln.qty)]
+                codes = _codes(p, ln.lot_code)
+                if p.tracking == "serial" and Decimal(len(codes)) != ln.qty:
+                    raise StockError(f"{p.sku}: enter the {fmt_qty(ln.qty)} serial numbers going back.")
+                plan = []
+                for code in codes:
+                    lot = lot_for(db, p, code, create=False) if p.tracking != "none" else None
+                    plan += allocate(db, p, Decimal(1) if p.tracking == "serial" else ln.qty, location_id=ln.location_id,
+                                     warehouse_id=wh.id, lot_id=lot.id if lot else None, allow_expired=True)
                 for qt, take in plan:
                     post_move(db, op, p, take, db.get(Location, qt.location_id), supplier,
                               lot=db.get(Lot, qt.lot_id) if qt.lot_id else None, user=me, po_line_id=ln.po_line_id,
@@ -190,6 +249,17 @@ def process_return(rid: int, request: Request, db: Session = Depends(get_db), me
 # ---------------------------------------------------------------- counting sessions
 
 
+def _system(ln: StockCountLine) -> Decimal:
+    """What the system had when the line was counted. Sales and receipts after that must not look like count differences."""
+    return ln.expected_qty if ln.system_qty is None else ln.system_qty
+
+
+def _quant_now(db: Session, ln: StockCountLine) -> Decimal:
+    return D(db.scalar(select(StockQuant.qty).where(
+        StockQuant.product_id == ln.product_id, StockQuant.location_id == ln.location_id,
+        StockQuant.lot_id.is_(None) if ln.lot_id is None else StockQuant.lot_id == ln.lot_id)))
+
+
 def count_out(c: StockCount, blind_for_user: bool) -> dict:
     lines = []
     for ln in c.lines:
@@ -199,7 +269,9 @@ def count_out(c: StockCount, blind_for_user: bool) -> dict:
              "counted_at": iso(ln.counted_at), "pick_sequence": ln.location.pick_sequence or 0}
         if not blind_for_user:
             d["expected_qty"] = num(ln.expected_qty)
-            d["difference"] = num(ln.counted_qty - ln.expected_qty) if ln.counted_qty is not None else None
+            d["difference"] = num(ln.counted_qty - _system(ln)) if ln.counted_qty is not None else None
+            if ln.counted_qty is not None:
+                d["expected_qty"] = num(_system(ln))
         lines.append(d)
     lines.sort(key=lambda x: (x["pick_sequence"], x["location"], x["sku"]))
     done = sum(1 for ln in c.lines if ln.counted_qty is not None)
@@ -291,6 +363,7 @@ def enter_counts(cid: int, body: CountEntries, request: Request, db: Session = D
     c = db.scalar(select(StockCount).where(StockCount.id == cid).with_for_update(of=StockCount))
     if c is None or c.status not in ("open", "review"):
         raise HTTPException(409, "This count is closed.")
+    check_warehouse(me, c.warehouse_id)
     now = datetime.now(UTC)
     by_id = {ln.id: ln for ln in c.lines}
     for e in body.lines:
@@ -311,6 +384,7 @@ def enter_counts(cid: int, body: CountEntries, request: Request, db: Session = D
                 ln = StockCountLine(location_id=loc.id, product_id=p.id, lot_id=lot.id if lot else None, expected_qty=0)
                 c.lines.append(ln)
         ln.counted_qty, ln.counted_by_id, ln.counted_at = e.counted_qty, me.id, now
+        ln.system_qty = _quant_now(db, ln)
     db.commit()
     return get_count(c.id, db, me)
 
@@ -324,6 +398,7 @@ def count_action(cid: int, body: CountAction, request: Request, db: Session = De
     c = db.scalar(select(StockCount).where(StockCount.id == cid).with_for_update(of=StockCount))
     if c is None:
         raise HTTPException(404, "That count doesn't exist.")
+    check_warehouse(me, c.warehouse_id)
     if body.action == "review" and c.status == "open":
         c.status = "review"
     elif body.action == "reopen" and c.status == "review":
@@ -336,18 +411,16 @@ def count_action(cid: int, body: CountAction, request: Request, db: Session = De
             raise HTTPException(422, f"{len(uncounted)} lines aren't counted yet. Count them or enter 0.")
         adj = virtual_location(db, "adjustment")
         try:
+            lock_products(db, [ln.product_id for ln in c.lines])
             op = create_operation(db, "count", me, c.warehouse, reason="count", reference=c.number, note=f"Count {c.number} ({c.scope})")
             op.source_type, op.source_id = "count", c.id
             for ln in c.lines:
-                q = db.scalar(select(StockQuant).where(StockQuant.product_id == ln.product_id, StockQuant.location_id == ln.location_id,
-                                                       StockQuant.lot_id.is_(None) if ln.lot_id is None else StockQuant.lot_id == ln.lot_id))
-                now_qty = q.qty if q else ZERO
-                diff = D(ln.counted_qty) - now_qty
+                diff = D(ln.counted_qty) - _system(ln)
                 if diff == 0:
                     continue
                 p, loc = db.get(Product, ln.product_id), db.get(Location, ln.location_id)
                 lot = db.get(Lot, ln.lot_id) if ln.lot_id else None
-                note = f"Counted {fmt_qty(ln.counted_qty)} (system had {fmt_qty(now_qty)})"
+                note = f"Counted {fmt_qty(ln.counted_qty)} (system had {fmt_qty(_system(ln))})"
                 if diff > 0:
                     post_move(db, op, p, diff, adj, loc, lot=lot, user=me, note=note)
                 else:
@@ -368,11 +441,18 @@ def count_action(cid: int, body: CountAction, request: Request, db: Session = De
 # ---------------------------------------------------------------- in transit between warehouses
 
 
+class TransitLine(BaseModel):
+    product_id: int
+    qty: Decimal = Field(gt=0)
+    from_location_id: int
+    lot_id: int | None = None
+
+
 class TransitIn(BaseModel):
     dest_warehouse_id: int
     reference: str = ""
     note: str = ""
-    lines: list[dict] = Field(min_length=1)  # [{product_id, qty, from_location_id, lot_id?}]
+    lines: list[TransitLine] = Field(min_length=1, max_length=500)
 
 
 @router.post("/transit")
@@ -383,21 +463,21 @@ def send_transit(body: TransitIn, request: Request, db: Session = Depends(get_db
         raise HTTPException(422, "Pick the warehouse it is going to.")
     transit = virtual_location(db, "transit")
     try:
-        first = db.get(Location, int(body.lines[0]["from_location_id"]))
+        first = db.get(Location, body.lines[0].from_location_id)
         if first is None or first.warehouse_id is None:
             raise StockError("Pick where the goods leave from.")
         if first.warehouse_id == dest.id:
             raise StockError("For a move inside one warehouse, use Move stock.")
         check_warehouse(me, first.warehouse_id)
+        lock_products(db, [ln.product_id for ln in body.lines])
         op = create_operation(db, "transfer", me, first.warehouse, reference=clean_text(body.reference, 80, "Reference"),
                               note=clean_text(body.note, 2000, "Note") or f"To {dest.code}")
         op.status, op.dest_warehouse_id = "in_transit", dest.id
         for ln in body.lines:
-            p, src = db.get(Product, int(ln["product_id"])), db.get(Location, int(ln["from_location_id"]))
+            p, src = db.get(Product, ln.product_id), db.get(Location, ln.from_location_id)
             if p is None or src is None or src.warehouse_id != first.warehouse_id:
                 raise StockError("All lines must leave from the same warehouse.")
-            from stowline.routes.stock import allocate
-            for qt, take in allocate(db, p, D(ln["qty"]), location_id=src.id, lot_id=ln.get("lot_id")):
+            for qt, take in allocate(db, p, ln.qty, location_id=src.id, lot_id=ln.lot_id):
                 post_move(db, op, p, take, src, transit, lot=db.get(Lot, qt.lot_id) if qt.lot_id else None, user=me,
                           note=f"To {dest.code}")
     except StockError as e:
@@ -431,6 +511,7 @@ def receive_transit(oid: int, body: TransitReceiveIn, request: Request, db: Sess
         raise HTTPException(422, "Pick a location in the receiving warehouse.")
     transit = virtual_location(db, "transit")
     try:
+        lock_products(db, [m.product_id for m in op.moves])
         rec = create_operation(db, "transfer", me, op.dest_warehouse, reference=op.number, note=f"Received from {op.warehouse.code}")
         for m in [m for m in op.moves if m.to_location_id == transit.id]:
             post_move(db, rec, m.product, m.qty, transit, dest, lot=m.lot, user=me, note=f"From {op.number}")
