@@ -4,16 +4,16 @@ from pathlib import Path
 
 import pytest
 
-os.environ["HAULBOOK_WEBHOOKS"] = "off"
-os.environ["HAULBOOK_DATABASE_URL"] = os.environ.get(
-    "HAULBOOK_TEST_DATABASE_URL", "postgresql+psycopg://haulbook:haulbook@localhost:5432/haulbook_test")
+os.environ["STOWLINE_WEBHOOKS"] = "off"
+os.environ["STOWLINE_DATABASE_URL"] = os.environ.get(
+    "STOWLINE_TEST_DATABASE_URL", "postgresql+psycopg://stowline:stowline@localhost:5432/stowline_test")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from haulbook.db import SessionLocal, engine  # noqa: E402
-from haulbook.main import app  # noqa: E402
-from haulbook.routes.common import login_throttle  # noqa: E402
+from stowline.db import SessionLocal, engine  # noqa: E402
+from stowline.main import app  # noqa: E402
+from stowline.routes.common import login_throttle  # noqa: E402
 
 PASSWORD = "Correct-horse-9"
 ROOT = Path(__file__).resolve().parents[1]

@@ -1,6 +1,6 @@
-# Haulbook feature checklist
+# Stowline feature checklist
 
-How Haulbook 2.0 compares with what established inventory, warehouse and order systems offer (Odoo, NetSuite,
+How Stowline 2.0 compares with what established inventory, warehouse and order systems offer (Odoo, NetSuite,
 Zoho Inventory, Fishbowl, SAP EWM) and with the GS1 standards for barcodes and identification.
 
 ✓ = in this version · ◐ = partly · ○ = not in this version
@@ -41,7 +41,7 @@ Zoho Inventory, Fishbowl, SAP EWM) and with the GS1 standards for barcodes and i
 | Suppliers with currency, terms, lead time, Incoterm, tax | ✓ | |
 | Purchase orders with lines in packagings, discounts, tax, currency | ✓ | |
 | Approval above a limit | ✓ | Admin approves or sends back |
-| Send-ready PO PDF, mark as sent | ✓ | Haulbook doesn't email it; download and send it yourself |
+| Send-ready PO PDF, mark as sent | ✓ | Stowline doesn't email it; download and send it yourself |
 | Partial receipts, close short | ✓ | |
 | Supplier bills from the order, three-way match (order, receipt, bill) | ✓ | Quantity and price tolerances; differences put the bill on hold until an admin accepts them |
 | Landed cost (freight, duties) spread over received goods | ✓ | By value, quantity or weight; updates average cost and FIFO layers |

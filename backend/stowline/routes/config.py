@@ -9,12 +9,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit, presets
-from haulbook.auth import need, require_user
-from haulbook.db import get_db
-from haulbook.models import COSTING, TAX_KINDS, Carrier, Currency, DocSeries, StockMove, Tax, User
-from haulbook.money import preview_number
-from haulbook.routes.common import app_settings, clean_text, iso, num, settings_out
+from stowline import audit, presets
+from stowline.auth import need, require_user
+from stowline.db import get_db
+from stowline.models import COSTING, TAX_KINDS, Carrier, Currency, DocSeries, StockMove, Tax, User
+from stowline.money import preview_number
+from stowline.routes.common import app_settings, clean_text, iso, num, settings_out
 
 router = APIRouter(prefix="/api", tags=["settings"])
 admin = need("settings.edit")

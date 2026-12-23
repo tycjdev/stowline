@@ -7,8 +7,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from haulbook.auth import PERMISSIONS
-from haulbook.models import AppSettings, User
+from stowline.auth import PERMISSIONS
+from stowline.models import AppSettings, User
 
 
 def app_settings(db: Session) -> AppSettings:
@@ -30,7 +30,7 @@ def settings_out(s: AppSettings, db: Session | None = None) -> dict:
     d = {k: num(getattr(s, k)) for k in SETTINGS_FIELDS}
     d["has_logo"] = bool(s.logo_data)
     if db is not None:
-        from haulbook.models import Currency
+        from stowline.models import Currency
         d["currencies"] = [{"code": c.code, "name": c.name, "decimals": c.decimals, "rate": num(c.rate)}
                            for c in db.scalars(select(Currency).where(Currency.is_active).order_by(Currency.code))]
     return d

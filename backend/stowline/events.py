@@ -15,10 +15,10 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from haulbook.db import SessionLocal
-from haulbook.models import Webhook, WebhookDelivery
+from stowline.db import SessionLocal
+from stowline.models import Webhook, WebhookDelivery
 
-log = logging.getLogger("haulbook.webhooks")
+log = logging.getLogger("stowline.webhooks")
 EVENTS = [
     "operation.posted", "stock.low", "purchase_order.approved", "purchase_order.received", "bill.posted",
     "sales_order.confirmed", "shipment.shipped", "shipment.delivered", "invoice.posted", "credit_note.posted",
@@ -31,7 +31,7 @@ def operation_posted(db: Session, op) -> None:
     """Emit operation.posted, and stock.low for each product of the operation now at or under its reorder point."""
     from sqlalchemy import func
 
-    from haulbook.models import Location, Product, StockQuant
+    from stowline.models import Location, Product, StockQuant
     emit(db, "operation.posted", {"id": op.id, "number": op.number, "kind": op.kind})
     db.flush()
     for pid in sorted({m.product_id for m in op.moves}):
@@ -68,9 +68,9 @@ def deliver_due(limit: int = 20) -> int:
             hook = db.get(Webhook, d.webhook_id)
             body = json.dumps({"id": d.id, **d.payload}, default=str).encode()
             req = urllib.request.Request(hook.url, data=body, method="POST", headers={
-                "Content-Type": "application/json", "User-Agent": "Haulbook-Webhooks/1",
-                "X-Haulbook-Event": d.event, "X-Haulbook-Delivery": str(d.id),
-                "X-Haulbook-Signature": sign(hook.secret, body)})
+                "Content-Type": "application/json", "User-Agent": "Stowline-Webhooks/1",
+                "X-Stowline-Event": d.event, "X-Stowline-Delivery": str(d.id),
+                "X-Stowline-Signature": sign(hook.secret, body)})
             d.attempts += 1
             try:
                 with urllib.request.urlopen(req, timeout=10) as r:
@@ -91,7 +91,7 @@ def deliver_due(limit: int = 20) -> int:
 
 
 def start_dispatcher() -> None:
-    if os.environ.get("HAULBOOK_WEBHOOKS", "on").lower() in ("off", "0", "false"):
+    if os.environ.get("STOWLINE_WEBHOOKS", "on").lower() in ("off", "0", "false"):
         return
 
     def loop():

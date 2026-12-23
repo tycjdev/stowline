@@ -1,4 +1,4 @@
-"""PDF downloads. Every business document uses the same layout (haulbook.documents.Doc)."""
+"""PDF downloads. Every business document uses the same layout (stowline.documents.Doc)."""
 
 from datetime import date
 from decimal import Decimal
@@ -10,15 +10,15 @@ from sqlalchemy.orm import Session
 
 from fpdf import FPDF
 
-from haulbook.auth import can, need, require_user
-from haulbook.db import get_db
-from haulbook.documents import FONTS, Doc, Fmt
-from haulbook.models import (
+from stowline.auth import can, need, require_user
+from stowline.db import get_db
+from stowline.documents import FONTS, Doc, Fmt
+from stowline.models import (
     Currency, Invoice, Location, PickWave, Product, PurchaseOrder, SalesOrder, Shipment, StockCount, User, Warehouse,
 )
-from haulbook.money import tax_summary
-from haulbook.routes.common import app_settings
-from haulbook.routes.sales import pick_rows
+from stowline.money import tax_summary
+from stowline.routes.common import app_settings
+from stowline.routes.sales import pick_rows
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 

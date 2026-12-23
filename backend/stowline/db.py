@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from haulbook.config import get_settings
+from stowline.config import get_settings
 
 
 class Base(DeclarativeBase):

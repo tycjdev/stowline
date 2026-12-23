@@ -9,17 +9,17 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from haulbook import audit, events
-from haulbook.auth import can, check_warehouse, need, require_user
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, events
+from stowline.auth import can, check_warehouse, need, require_user
+from stowline.db import get_db
+from stowline.models import (
     INCOTERMS, CostLayer, LandedCost, Location, Partner, Product, PurchaseOrder, PurchaseOrderLine, StockMove,
     StockOperation, SupplierBill, SupplierBillLine, User, Warehouse,
 )
-from haulbook.money import D, ZERO, base_currency, next_doc_number, price_line, round_to, tax_or_default, to_base, total_doc
-from haulbook.routes.common import app_settings, clean_text, iso, num
-from haulbook.routes.lines import LineIn, doc_money, due, line_out, money_out, set_lines
-from haulbook.stock import StockError, cost4, create_operation, fmt_qty, lot_for, on_hand, post_move, virtual_location
+from stowline.money import D, ZERO, base_currency, next_doc_number, price_line, round_to, tax_or_default, to_base, total_doc
+from stowline.routes.common import app_settings, clean_text, iso, num
+from stowline.routes.lines import LineIn, doc_money, due, line_out, money_out, set_lines
+from stowline.stock import StockError, cost4, create_operation, fmt_qty, lot_for, on_hand, post_move, virtual_location
 
 router = APIRouter(prefix="/api", tags=["purchasing"])
 RECEIVABLE = ("approved", "sent", "partial")

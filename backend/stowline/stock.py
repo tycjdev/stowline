@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from haulbook.models import (
+from stowline.models import (
     CostLayer,
     Location,
     Lot,

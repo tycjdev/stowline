@@ -8,16 +8,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit, events
-from haulbook.auth import need
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, events
+from stowline.auth import need
+from stowline.db import get_db
+from stowline.models import (
     Invoice, InvoiceLine, Package, Partner, Payment, PaymentAllocation, SalesOrder, SalesOrderLine, Shipment,
     SupplierBill, User,
 )
-from haulbook.money import D, ZERO, base_currency, currency, fx_for, next_doc_number, round_to
-from haulbook.routes.common import app_settings, clean_text, iso, num
-from haulbook.routes.lines import LineIn, doc_money, due, line_out, money_out, set_lines
+from stowline.money import D, ZERO, base_currency, currency, fx_for, next_doc_number, round_to
+from stowline.routes.common import app_settings, clean_text, iso, num
+from stowline.routes.lines import LineIn, doc_money, due, line_out, money_out, set_lines
 
 router = APIRouter(prefix="/api", tags=["invoicing"])
 
@@ -320,7 +320,7 @@ def credit_note(iid: int, body: CreditIn, request: Request, db: Session = Depend
     db.add(cn)
     db.flush()
     if body.return_id:
-        from haulbook.models import Return
+        from stowline.models import Return
         r = db.get(Return, body.return_id)
         if r is not None:
             r.credit_note_id = cn.id

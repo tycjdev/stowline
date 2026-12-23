@@ -12,14 +12,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit, events, gs1
-from haulbook.auth import can, need, require_user
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, events, gs1
+from stowline.auth import can, need, require_user
+from stowline.db import get_db
+from stowline.models import (
     Location, Lot, Packaging, Product, ReorderRule, StockMove, StockOperation, StockQuant, User, Warehouse,
 )
-from haulbook.routes.common import app_settings, clean_text, iso, num
-from haulbook.stock import (
+from stowline.routes.common import app_settings, clean_text, iso, num
+from stowline.stock import (
     D, StockError, create_operation, fmt_qty, lot_for, on_hand, post_move, to_base_qty, virtual_location,
 )
 
@@ -699,9 +699,9 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(require_user))
         "recent": [op_out(o, user, with_moves=False) for o in recent],
     }
     if can(user, "costs.view"):
-        from haulbook.routes.reports import valuation_total
+        from stowline.routes.reports import valuation_total
         out["stock_value"], out["value_by_warehouse"] = valuation_total(db)
-    from haulbook.models import Invoice, PurchaseOrder, SalesOrder, Shipment, SupplierBill
+    from stowline.models import Invoice, PurchaseOrder, SalesOrder, Shipment, SupplierBill
     out["work"] = {
         "to_pick": db.scalar(select(func.count()).where(SalesOrder.status.in_(("confirmed", "picking", "partial")))),
         "to_ship": db.scalar(select(func.count()).where(Shipment.status == "ready")),

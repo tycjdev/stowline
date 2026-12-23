@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 
-from haulbook import gs1
+from stowline import gs1
 from tests.conftest import loc, make_product, make_user, make_wh, uom_id
 
 

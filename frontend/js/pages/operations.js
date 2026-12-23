@@ -218,10 +218,10 @@ export async function form({ kind }, content, query = {}) {
   const hdr = h('div', { class: 'form-grid' });
 
   // ---- header fields
-  const lastWh = localStorage.getItem('haulbook.warehouse');
+  const lastWh = localStorage.getItem('stowline.warehouse');
   const whSel = select(whs.map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` })),
     query.warehouse_id || (whs.some((w) => String(w.id) === lastWh) ? lastWh : whs[0].id));
-  whSel.addEventListener('change', () => localStorage.setItem('haulbook.warehouse', whSel.value));
+  whSel.addEventListener('change', () => localStorage.setItem('stowline.warehouse', whSel.value));
   if (kind === 'receipt' || kind === 'issue') {
     header.warehouse = whSel;
     hdr.append(field('Warehouse', whSel));

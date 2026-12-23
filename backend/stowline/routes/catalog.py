@@ -8,15 +8,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from haulbook import audit, gs1
-from haulbook.auth import can, need, require_user
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, gs1
+from stowline.auth import can, need, require_user
+from stowline.db import get_db
+from stowline.models import (
     COSTING, TRACKING, Category, CostLayer, Location, Packaging, Product, ReorderRule, StockMove, StockQuant,
     Uom, User, Warehouse,
 )
-from haulbook.routes.common import app_settings, clean_code, clean_text, iso, num
-from haulbook.stock import stock_value
+from stowline.routes.common import app_settings, clean_code, clean_text, iso, num
+from stowline.stock import stock_value
 
 router = APIRouter(prefix="/api", tags=["catalogue"])
 edit = need("catalog.edit")
@@ -232,7 +232,7 @@ def _clean_product(db: Session, body: ProductIn, p: Product | None) -> dict:
         raise HTTPException(422, "Costing must be fifo or average.")
     if data.get("category_id") and not db.get(Category, data["category_id"]):
         raise HTTPException(422, "Pick a category from the list.")
-    from haulbook.models import Tax
+    from stowline.models import Tax
     for k in ("sales_tax_id", "purchase_tax_id"):
         if data.get(k) and not db.get(Tax, data[k]):
             raise HTTPException(422, "Pick a tax from the list.")

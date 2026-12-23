@@ -10,9 +10,9 @@ from zoneinfo import ZoneInfo
 
 from fpdf import FPDF
 
-from haulbook import barcodes
-from haulbook.models import AppSettings
-from haulbook.presets import SEPARATORS
+from stowline import barcodes
+from stowline.models import AppSettings
+from stowline.presets import SEPARATORS
 
 FONTS = Path(__file__).parent / "fonts"
 GREY = (110, 120, 130)
@@ -75,7 +75,7 @@ class Doc(FPDF):
         self.alias_nb_pages()
         self.set_title(f"{title} {number or ''}".strip())
         self.set_author(s.company_name)
-        self.set_creator("Haulbook")
+        self.set_creator("Stowline")
         self.add_page()
 
     # -- frame

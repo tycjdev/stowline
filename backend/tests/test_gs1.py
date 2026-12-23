@@ -1,6 +1,6 @@
 from datetime import date
 
-from haulbook import gs1
+from stowline import gs1
 
 
 def test_check_digits():

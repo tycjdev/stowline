@@ -151,7 +151,7 @@ function buildShell() {
   const u = app.user;
   shell = h('div', { class: 'app' },
     h('aside', { class: 'side' },
-      h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Haulbook', h('small', app.settings.company_name))),
+      h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Stowline', h('small', app.settings.company_name))),
       nav,
       h('div', { class: 'me' }, h('b', u.name), ROLE_LABEL[u.role], ' · ', h('a', { href: '#/account' }, 'My account'), ' · ',
         h('a', { href: '#', onclick: (e) => { e.preventDefault(); signOut(); } }, 'Sign out'))),
@@ -221,12 +221,12 @@ function signIn(message) {
     }, err);
   });
   const demo = h('div', { class: 'demo', hidden: true }, 'Demo accounts: ',
-    ...[['admin', 'Haulbook-admin-1'], ['warehouse', 'Haulbook-warehouse-1'], ['purchasing', 'Haulbook-purchasing-1'],
-      ['sales', 'Haulbook-sales-1'], ['viewer', 'Haulbook-viewer-1']].map(([r, p]) =>
-      h('button', { type: 'button', class: 'small', onclick: () => { email.value = `${r}@demo.haulbook`; pw.value = p; } }, ROLE_LABEL[r])));
+    ...[['admin', 'Stowline-admin-1'], ['warehouse', 'Stowline-warehouse-1'], ['purchasing', 'Stowline-purchasing-1'],
+      ['sales', 'Stowline-sales-1'], ['viewer', 'Stowline-viewer-1']].map(([r, p]) =>
+      h('button', { type: 'button', class: 'small', onclick: () => { email.value = `${r}@demo.stowline`; pw.value = p; } }, ROLE_LABEL[r])));
   if (app.settings?.company_name === 'Bayanihan Distribution Corp.') demo.hidden = false;
   clear(root, h('div', { class: 'auth' }, h('div', { class: 'box' },
-    h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Haulbook', h('small', { style: { color: 'var(--ink-3)' } }, app.settings?.company_name || ''))),
+    h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Stowline', h('small', { style: { color: 'var(--ink-3)' } }, app.settings?.company_name || ''))),
     form, demo)));
   email.focus();
 }
@@ -267,7 +267,7 @@ async function setup() {
         country: country.value === 'XX' ? '' : country.value, currency: cur.value, tax_id: taxId.value }));
     }, err);
   });
-  clear(root, h('div', { class: 'auth' }, h('div', { class: 'box', style: { width: 'min(460px, 100%)' } }, h('div', { class: 'brand' }, svg(ICONS.logo), 'Haulbook'), form)));
+  clear(root, h('div', { class: 'auth' }, h('div', { class: 'box', style: { width: 'min(460px, 100%)' } }, h('div', { class: 'brand' }, svg(ICONS.logo), 'Stowline'), form)));
   company.focus();
 }
 

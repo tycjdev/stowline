@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from haulbook.models import AppSettings, Currency, DocSeries, Tax
+from stowline.models import AppSettings, Currency, DocSeries, Tax
 
 ZERO = Decimal(0)
 TAXED = ("standard", "reduced")

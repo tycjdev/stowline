@@ -3,7 +3,7 @@ from decimal import Decimal
 from fastapi import Request
 from sqlalchemy.orm import Session
 
-from haulbook.models import AuditEvent, User
+from stowline.models import AuditEvent, User
 
 
 def _plain(v):

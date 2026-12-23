@@ -1,34 +1,34 @@
-# Haulbook: one command to run it.
-#   cp .env.example .env      (then set HAULBOOK_DB_PASSWORD)
+# Stowline: one command to run it.
+#   cp .env.example .env      (then set STOWLINE_DB_PASSWORD)
 #   docker compose up -d --build
 # Then open http://localhost:8080
-name: haulbook
+name: stowline
 
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: haulbook
-      POSTGRES_USER: haulbook
-      POSTGRES_PASSWORD: ${HAULBOOK_DB_PASSWORD:?Set HAULBOOK_DB_PASSWORD in .env}
+      POSTGRES_DB: stowline
+      POSTGRES_USER: stowline
+      POSTGRES_PASSWORD: ${STOWLINE_DB_PASSWORD:?Set STOWLINE_DB_PASSWORD in .env}
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U haulbook -d haulbook"]
+      test: ["CMD-SHELL", "pg_isready -U stowline -d stowline"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   web:
     build: .
-    image: haulbook:local
+    image: stowline:local
     restart: unless-stopped
     env_file: .env
     environment:
-      HAULBOOK_DATABASE_URL: postgresql+psycopg://haulbook:${HAULBOOK_DB_PASSWORD}@db:5432/haulbook
+      STOWLINE_DATABASE_URL: postgresql+psycopg://stowline:${STOWLINE_DB_PASSWORD}@db:5432/stowline
     ports:
-      - "${HAULBOOK_PORT:-8080}:8080"
+      - "${STOWLINE_PORT:-8080}:8080"
     depends_on:
       db:
         condition: service_healthy

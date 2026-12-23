@@ -194,7 +194,7 @@ export async function edit({ id }, content) {
       h('div', h('button', { type: 'button', class: 'small', onclick: () => addPack() }, '+ Add packaging')))),
     card('Replenishment', h('div', { class: 'stack' },
       h('div', { class: 'form-grid' }, field('Reorder point', f.reorder_point, 'company-wide'), field('Reorder quantity', f.reorder_qty)),
-      h('p', { class: 'muted small', style: { margin: 0 } }, 'Per-warehouse minimum and maximum. When stock in a warehouse falls below the minimum, Haulbook suggests ordering up to the maximum.'),
+      h('p', { class: 'muted small', style: { margin: 0 } }, 'Per-warehouse minimum and maximum. When stock in a warehouse falls below the minimum, Stowline suggests ordering up to the maximum.'),
       h('table', { class: 't lines' }, h('thead', h('tr', h('th', 'Warehouse'), h('th', 'Minimum'), h('th', 'Maximum'), h('th', ''))), ruleRows),
       h('div', h('button', { type: 'button', class: 'small', onclick: () => addRule() }, '+ Add warehouse rule')))),
     card('Shipping and customs', h('div', { class: 'form-grid' },

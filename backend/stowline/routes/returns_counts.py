@@ -8,17 +8,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit, events
-from haulbook.auth import check_warehouse, need, require_user
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, events
+from stowline.auth import check_warehouse, need, require_user
+from stowline.db import get_db
+from stowline.models import (
     Location, Lot, Partner, Product, PurchaseOrder, PurchaseOrderLine, Return, ReturnLine, SalesOrder, SalesOrderLine,
     StockCount, StockCountLine, StockMove, StockOperation, StockQuant, User, Warehouse,
 )
-from haulbook.money import D, ZERO, next_doc_number
-from haulbook.routes.common import clean_text, iso, num
-from haulbook.routes.stock import op_out
-from haulbook.stock import StockError, create_operation, fmt_qty, lot_for, post_move, virtual_location
+from stowline.money import D, ZERO, next_doc_number
+from stowline.routes.common import clean_text, iso, num
+from stowline.routes.stock import op_out
+from stowline.stock import StockError, create_operation, fmt_qty, lot_for, post_move, virtual_location
 
 router = APIRouter(prefix="/api", tags=["returns, counts, transit"])
 
@@ -166,7 +166,7 @@ def process_return(rid: int, request: Request, db: Session = Depends(get_db), me
                 src = db.get(Location, ln.location_id) if ln.location_id else None
                 lot = lot_for(db, p, ln.lot_code, create=False) if p.tracking != "none" else None
                 if src is None:
-                    from haulbook.routes.stock import allocate
+                    from stowline.routes.stock import allocate
                     plan = allocate(db, p, ln.qty, warehouse_id=wh.id, lot_id=lot.id if lot else None)
                 else:
                     plan = [(db.scalar(select(StockQuant).where(StockQuant.location_id == src.id, StockQuant.product_id == p.id)), ln.qty)]
@@ -241,7 +241,7 @@ def create_count(body: CountIn, request: Request, db: Session = Depends(get_db),
         scope.append(f"{len(body.location_ids)} locations")
     pids = set(body.product_ids or [])
     if body.abc_class:
-        from haulbook.routes.reports import abc_classes
+        from stowline.routes.reports import abc_classes
         cls = abc_classes(db)
         pids |= {pid for pid, c in cls.items() if c == body.abc_class.upper()}
         scope.append(f"class {body.abc_class.upper()} products")
@@ -396,7 +396,7 @@ def send_transit(body: TransitIn, request: Request, db: Session = Depends(get_db
             p, src = db.get(Product, int(ln["product_id"])), db.get(Location, int(ln["from_location_id"]))
             if p is None or src is None or src.warehouse_id != first.warehouse_id:
                 raise StockError("All lines must leave from the same warehouse.")
-            from haulbook.routes.stock import allocate
+            from stowline.routes.stock import allocate
             for qt, take in allocate(db, p, D(ln["qty"]), location_id=src.id, lot_id=ln.get("lot_id")):
                 post_move(db, op, p, take, src, transit, lot=db.get(Lot, qt.lot_id) if qt.lot_id else None, user=me,
                           note=f"To {dest.code}")

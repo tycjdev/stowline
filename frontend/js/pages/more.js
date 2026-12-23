@@ -299,14 +299,14 @@ export async function integrations(_p, content) {
       h('button', { onclick: async () => { try { await navigator.clipboard.writeText(k.key); toast('Copied.'); } catch { toast('Select the key and copy it.', true); } } }, 'Copy')));
     clear(keyList, keyTable(await get('/api-keys')));
   }));
-  const keyTable = (list) => table([{ label: 'Name', key: 'name' }, { label: 'Key starts', render: (k) => h('span', { class: 'mono' }, `hb_${k.prefix}_…`) },
+  const keyTable = (list) => table([{ label: 'Name', key: 'name' }, { label: 'Key starts', render: (k) => h('span', { class: 'mono' }, `sl_${k.prefix}_…`) },
     { label: 'Role', key: 'role' }, { label: 'Last used', render: (k) => (k.last_used_at ? dateTime(k.last_used_at) : 'Never') },
     { label: '', render: (k) => (k.revoked_at ? h('span', { class: 'badge' }, 'Revoked') : h('button', { class: 'danger', onclick: async () => {
       if (await confirmBox(`Revoke ${k.name}?`, 'Anything using this key stops working at once.', 'Revoke', true)) { await del(`/api-keys/${k.id}`); reload(); }
     } }, 'Revoke')) }], list, { empty: 'No API keys yet.' });
   const keyList = h('div', keyTable(keys));
 
-  const url = h('input', { type: 'url', placeholder: 'https://example.com/haulbook-hook' });
+  const url = h('input', { type: 'url', placeholder: 'https://example.com/stowline-hook' });
   const evBoxes = hooks.events.map((e) => [e, h('input', { type: 'checkbox' })]);
   const secretBox = h('div');
   const makeHook = h('button', { class: 'primary' }, 'Add webhook');
@@ -314,7 +314,7 @@ export async function integrations(_p, content) {
     const evs = evBoxes.filter(([, b]) => b.checked).map(([e]) => e);
     const w = await post('/webhooks', { url: url.value, events: evs.length ? evs : ['*'] });
     clear(secretBox, alertBox('warn', h('b', 'Signing secret, shown only once: '), h('code', { class: 'mono', style: { wordBreak: 'break-all' } }, w.secret),
-      h('div', { class: 'small' }, 'Each delivery has an X-Haulbook-Signature header: sha256= and the HMAC-SHA256 of the body with this secret.')));
+      h('div', { class: 'small' }, 'Each delivery has an X-Stowline-Signature header: sha256= and the HMAC-SHA256 of the body with this secret.')));
     url.value = '';
     clear(hookList, hookCards((await get('/webhooks')).items));
   }));
@@ -322,7 +322,7 @@ export async function integrations(_p, content) {
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, h('b', { class: 'mono grow' }, w.url), statusBadge(w.is_active ? 'open' : 'closed', w.is_active ? 'Active' : 'Paused'),
       actionButton('Send test', async () => { await post(`/webhooks/${w.id}/test`); toast('Test queued.'); setTimeout(reload, 1500); }),
       actionButton(w.is_active ? 'Pause' : 'Resume', async () => { await patch(`/webhooks/${w.id}`, { is_active: !w.is_active }); reload(); }),
-      actionButton('Delete', async () => { if (await confirmBox('Delete this webhook?', 'Haulbook stops sending events to it.', 'Delete', true)) { await del(`/webhooks/${w.id}`); reload(); } }, 'danger')),
+      actionButton('Delete', async () => { if (await confirmBox('Delete this webhook?', 'Stowline stops sending events to it.', 'Delete', true)) { await del(`/webhooks/${w.id}`); reload(); } }, 'danger')),
     h('div', { class: 'muted small', style: { margin: '6px 0' } }, `Events: ${w.events.join(', ')}`),
     table([{ label: 'Event', key: 'event' }, { label: 'Status', render: (d) => statusBadge(d.status === 'sent' ? 'done' : d.status === 'failed' ? 'failed' : 'open', d.status) },
       { label: 'Tries', num: true, key: 'attempts' }, { label: 'Response', render: (d) => d.last_status_code || d.last_error || '—' },
@@ -332,9 +332,9 @@ export async function integrations(_p, content) {
 
   clear(content, pageHead('API and webhooks', 'Connect a shop, ERP or BI tool. The API is documented at /api/docs on this server.'),
     h('div', { class: 'stack' },
-      card('API keys', h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, 'Send the key as "Authorization: Bearer hb_…". A key acts with the permissions of its role.'),
+      card('API keys', h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, 'Send the key as "Authorization: Bearer sl_…". A key acts with the permissions of its role.'),
         h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'flex-end' } }, field('Name', keyName), field('Role', keyRole), makeKey), newKey, keyList)),
-      card('Webhooks', h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, 'Haulbook posts JSON to your URL when these happen, and retries failed deliveries with a growing wait.'),
+      card('Webhooks', h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, 'Stowline posts JSON to your URL when these happen, and retries failed deliveries with a growing wait.'),
         field('URL', url), h('div', { class: 'checks' }, evBoxes.map(([e, b]) => h('label', { class: 'check' }, b, ' ', h('span', { class: 'mono small' }, e)))),
         h('p', { class: 'muted small', style: { margin: 0 } }, 'Tick none to get every event.'), h('div', makeHook), secretBox, hookList))));
 }

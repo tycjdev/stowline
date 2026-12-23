@@ -6,11 +6,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from haulbook import audit, gs1
-from haulbook.auth import need, require_user
-from haulbook.db import get_db
-from haulbook.models import LOCATION_ROLE, Location, StockMove, StockQuant, User, Warehouse
-from haulbook.routes.common import clean_code, clean_text, num
+from stowline import audit, gs1
+from stowline.auth import need, require_user
+from stowline.db import get_db
+from stowline.models import LOCATION_ROLE, Location, StockMove, StockQuant, User, Warehouse
+from stowline.routes.common import clean_code, clean_text, num
 
 router = APIRouter(prefix="/api", tags=["warehouses"])
 edit = need("places.edit")

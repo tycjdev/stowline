@@ -31,7 +31,7 @@ export async function users(_p, content) {
     const err = alertBox('bad'); err.hidden = true;
     const ok = h('button', { class: 'primary' }, 'Add person');
     const m = modal('Add a person', h('div', { class: 'stack' }, err, field('Name', f.name), field('Email', f.email), field('Role', f.role), help,
-      h('p', { class: 'muted small', style: { margin: 0 } }, 'Haulbook makes a temporary password for them.')), { actions: [ok] });
+      h('p', { class: 'muted small', style: { margin: 0 } }, 'Stowline makes a temporary password for them.')), { actions: [ok] });
     ok.addEventListener('click', () => busy(ok, async () => {
       const r = await post('/users', { name: f.name.value, email: f.email.value, role: f.role.value });
       m.close();
@@ -355,6 +355,6 @@ export async function account(_p, content) {
 
 export function forcePassword(root, restart) {
   clear(root, h('div', { class: 'auth' }, h('div', { class: 'box' },
-    h('div', { class: 'brand' }, svg(ICONS.logo), 'Haulbook'),
+    h('div', { class: 'brand' }, svg(ICONS.logo), 'Stowline'),
     passwordForm(() => restart(), h('p', { style: { margin: 0 } }, `Welcome, ${app.user.name}. Choose your own password to continue.`)))));
 }

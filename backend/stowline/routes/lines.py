@@ -7,9 +7,9 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from haulbook.models import Packaging, Product, Tax
-from haulbook.money import D, base_currency, currency, fx_for, price_line, round_to, tax_or_default, total_doc
-from haulbook.routes.common import iso, num
+from stowline.models import Packaging, Product, Tax
+from stowline.money import D, base_currency, currency, fx_for, price_line, round_to, tax_or_default, total_doc
+from stowline.routes.common import iso, num
 
 
 class LineIn(BaseModel):

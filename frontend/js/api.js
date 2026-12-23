@@ -20,7 +20,7 @@ export async function api(path, { method = 'GET', body, query } = {}) {
   try {
     res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' });
   } catch {
-    throw new Error("Can't reach the Haulbook server. Check your connection and try again.");
+    throw new Error("Can't reach the Stowline server. Check your connection and try again.");
   }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
   if (res.status === 401 && path !== '/auth/login') { onSignedOut(); throw new Error(data?.detail || 'Please sign in.'); }

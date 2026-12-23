@@ -5,12 +5,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from haulbook import __version__
-from haulbook.config import get_settings
+from stowline import __version__
+from stowline.config import get_settings
 from contextlib import asynccontextmanager
 
-from haulbook import events
-from haulbook.routes import (
+from stowline import events
+from stowline.routes import (
     admin, auth, catalog, config, docs, integrations, invoicing, partners, places, purchasing, reports, returns_counts,
     sales, stock,
 )
@@ -27,9 +27,9 @@ def create_app() -> FastAPI:
         events.start_dispatcher()
         yield
 
-    app = FastAPI(title="Haulbook", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan,
+    app = FastAPI(title="Stowline", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan,
                   description="Logistics and inventory API. Use an API key (Settings > Integrations) as "
-                              "'Authorization: Bearer hb_...', or sign in at /api/auth/login and send the csrf value "
+                              "'Authorization: Bearer sl_...', or sign in at /api/auth/login and send the csrf value "
                               "as the X-CSRF-Token header on changes.")
     for r in (auth.router, admin.router, config.router, catalog.router, places.router, stock.router, reports.router,
               partners.router, purchasing.router, sales.router, invoicing.router, returns_counts.router, docs.router,

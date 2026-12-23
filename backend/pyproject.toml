@@ -1,7 +1,7 @@
 [project]
-name = "haulbook"
+name = "stowline"
 version = "2.0.0"
-description = "Haulbook: logistics and inventory management (warehouses, stock ledger, purchasing, orders, shipping)."
+description = "Stowline: logistics and inventory management (warehouses, stock ledger, purchasing, orders, shipping)."
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
@@ -23,10 +23,10 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["haulbook*"]
+include = ["stowline*"]
 
 [tool.setuptools.package-data]
-haulbook = ["fonts/*"]
+stowline = ["fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

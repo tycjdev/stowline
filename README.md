@@ -1,7 +1,7 @@
-# Haulbook
+# Stowline
 
 Logistics, inventory and the paperwork around them, for companies that keep physical goods in one or more
-warehouses. Haulbook tracks every product, bin, lot and serial number through a stock ledger that is never
+warehouses. Stowline tracks every product, bin, lot and serial number through a stock ledger that is never
 edited, and runs the documents around it: purchase orders with approval and three-way match, supplier bills,
 sales orders with reservations, wave picking, packing into SSCC-labelled packages, shipments with tracking
 and proof of delivery, invoices and credit notes with gap-free numbering, payments, aging, returns and
@@ -9,12 +9,12 @@ cycle counts. It works in any country: you pick the country, base currency and t
 
 [docs/features.md](docs/features.md) has the full checklist against industry practice and GS1.
 
-> **Tax and e-invoicing compliance.** Haulbook prints tax invoices with your tax ID, tax rates and gap-free
+> **Tax and e-invoicing compliance.** Stowline prints tax invoices with your tax ID, tax rates and gap-free
 > numbers, but it is **not certified or accredited by any tax authority**. It does not connect to e-invoicing
 > or real-time reporting systems such as the Philippine BIR (it is not a BIR-accredited CAS, and its invoices
 > are not BIR-registered official receipts or invoices), EU e-invoicing and Peppol, India GST e-invoicing
 > (IRN), Saudi ZATCA, Mexico CFDI or Italy SDI. Where your country requires a registered or certified system,
-> use Haulbook's documents as internal and commercial records and issue the legal invoice from a certified
+> use Stowline's documents as internal and commercial records and issue the legal invoice from a certified
 > system, or check with your accountant. Tax rates set up at the start are a starting point; check them.
 
 ## Run it (one command)
@@ -22,13 +22,13 @@ cycle counts. It works in any country: you pick the country, base currency and t
 You need Docker with Compose.
 
 ```sh
-cp .env.example .env        # then set HAULBOOK_DB_PASSWORD to a long random value
+cp .env.example .env        # then set STOWLINE_DB_PASSWORD to a long random value
 docker compose up -d --build
 ```
 
 Open http://localhost:8080. The first start with the demo takes about a minute while the demo data loads.
 
-With `HAULBOOK_DEMO=true` (the default in `.env.example`) the first start adds a demo distributor,
+With `STOWLINE_DEMO=true` (the default in `.env.example`) the first start adds a demo distributor,
 Bayanihan Distribution Corp. (set up for the Philippines: PHP, 12% VAT, TIN), with warehouses in Manila,
 Cebu and Davao, 23 products (groceries with lots and expiry dates, hardware, electrical, serialised
 equipment), four months of stock history, and current business: purchase orders in every state (one waiting
@@ -38,15 +38,15 @@ and a blind cycle count in progress. Everything in the demo is made up. These ac
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | admin@demo.haulbook | Haulbook-admin-1 |
-| Warehouse staff | warehouse@demo.haulbook | Haulbook-warehouse-1 |
-| Purchasing | purchasing@demo.haulbook | Haulbook-purchasing-1 |
-| Sales / dispatch | sales@demo.haulbook | Haulbook-sales-1 |
-| Read-only | viewer@demo.haulbook | Haulbook-viewer-1 |
+| Admin | admin@demo.stowline | Stowline-admin-1 |
+| Warehouse staff | warehouse@demo.stowline | Stowline-warehouse-1 |
+| Purchasing | purchasing@demo.stowline | Stowline-purchasing-1 |
+| Sales / dispatch | sales@demo.stowline | Stowline-sales-1 |
+| Read-only | viewer@demo.stowline | Stowline-viewer-1 |
 
 The sign-in page has buttons that fill these in while the demo company is loaded.
 
-For real use, set `HAULBOOK_DEMO=false` before the first start. The first visit then asks for your company
+For real use, set `STOWLINE_DEMO=false` before the first start. The first visit then asks for your company
 name, **country**, base currency and tax ID, and the first admin account. The country sets the number and date
 formats, what the tax and the tax ID are called (VAT and VAT number, GST and GSTIN or ABN, sales tax and EIN,
 USt and USt-IdNr., TIN…), whether prices include tax, and a starting set of tax rates. About 20 countries have
@@ -82,7 +82,7 @@ see costs never receive them from the server. An admin can also limit a person t
 **Buying.** Create a purchase order (supplier, warehouse, lines in pieces or packagings, prices, tax,
 currency and rate, Incoterm). Orders above the approval limit wait for an admin. Download the PO as a PDF to
 send, mark it sent, then **Receive goods** against it: partial deliveries, lots, expiry, serial numbers, and a
-tolerance for over-delivery. Enter the supplier's bill from the order and post it: Haulbook does the
+tolerance for over-delivery. Enter the supplier's bill from the order and post it: Stowline does the
 **three-way match** (ordered, received, billed, with quantity and price tolerances) and holds a bill that
 differs until an admin accepts it. Record the payment. Freight and duties can be added to a receipt as a
 **landed cost**, which updates the cost of the goods.
@@ -138,11 +138,11 @@ DataMatrix label fills in the product, packaging, lot or serial, expiry date and
 
 - **API**: everything the pages do goes through a JSON API documented at http://localhost:8080/api/docs.
   For scripts and other systems, create an **API key** in API & webhooks and send it as
-  `Authorization: Bearer hb_…`. A key acts with the permissions of the role you give it. (The pages sign in
+  `Authorization: Bearer sl_…`. A key acts with the permissions of the role you give it. (The pages sign in
   with a cookie and send the `csrf` value as the `X-CSRF-Token` header.)
-- **Webhooks**: Haulbook posts JSON to your URL when orders, receipts, shipments, invoices, payments, returns
-  and counts change. Each delivery is signed with HMAC-SHA256 in the `X-Haulbook-Signature` header, and
-  failed deliveries are retried with a growing wait. Set `HAULBOOK_WEBHOOKS=off` to stop sending.
+- **Webhooks**: Stowline posts JSON to your URL when orders, receipts, shipments, invoices, payments, returns
+  and counts change. Each delivery is signed with HMAC-SHA256 in the `X-Stowline-Signature` header, and
+  failed deliveries are retried with a growing wait. Set `STOWLINE_WEBHOOKS=off` to stop sending.
 - **CSV import**: products, customers and suppliers, locations and opening stock, with templates. Check a
   file first; an import is all or nothing. **CSV export** from every list and report.
 
@@ -151,7 +151,7 @@ DataMatrix label fills in the product, packaging, lot or serial, expiry date and
 The database lives in the `db-data` Docker volume. Back it up regularly:
 
 ```sh
-docker compose exec db pg_dump -U haulbook -Fc haulbook > haulbook-$(date +%F).dump
+docker compose exec db pg_dump -U stowline -Fc stowline > stowline-$(date +%F).dump
 ```
 
 Restore into an empty database with `pg_restore`. Database changes between versions are applied
@@ -166,21 +166,21 @@ currency.
 | Taxes, currencies, numbering, carriers | Settings tabs | See International above |
 | PO approval limit, bill match tolerances | Settings › Rules | Three-way match and approvals |
 | Costing for new products, expiry warning, GS1 company prefix | Settings › Rules | The prefix is used for SSCCs |
-| `HAULBOOK_COOKIE_SECURE=true` | `.env` | Turn on when you serve Haulbook over HTTPS |
-| `HAULBOOK_PORT`, `HAULBOOK_WORKERS`, `HAULBOOK_WEBHOOKS` | `.env` | Port, web processes, webhook sending |
+| `STOWLINE_COOKIE_SECURE=true` | `.env` | Turn on when you serve Stowline over HTTPS |
+| `STOWLINE_PORT`, `STOWLINE_WORKERS`, `STOWLINE_WEBHOOKS` | `.env` | Port, web processes, webhook sending |
 
 ## Development
 
 ```sh
 cd backend
 pip install -e '.[dev]'
-export HAULBOOK_DATABASE_URL=postgresql+psycopg://haulbook:haulbook@localhost:5432/haulbook
-alembic upgrade head && python -m haulbook.demo
-HAULBOOK_STATIC_DIR=../frontend uvicorn haulbook.main:app --reload --port 8080
+export STOWLINE_DATABASE_URL=postgresql+psycopg://stowline:stowline@localhost:5432/stowline
+alembic upgrade head && python -m stowline.demo
+STOWLINE_STATIC_DIR=../frontend uvicorn stowline.main:app --reload --port 8080
 ```
 
-Server tests need a Postgres database they may wipe (default `haulbook_test`, override with
-`HAULBOOK_TEST_DATABASE_URL`): `python -m pytest`. The web pages are plain JavaScript modules with no build
+Server tests need a Postgres database they may wipe (default `stowline_test`, override with
+`STOWLINE_TEST_DATABASE_URL`): `python -m pytest`. The web pages are plain JavaScript modules with no build
 step. `tests-e2e/` has two walk-throughs that drive the real pages in a simulated browser (jsdom) against a
 running server: `walk.mjs` on the demo data and `setup.mjs` on an empty database. Bundle the pages first with
 `npx esbuild frontend/js/main.js --bundle --format=iife --outfile=tests-e2e/bundle.js`.

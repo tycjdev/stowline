@@ -8,12 +8,12 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit
-from haulbook.auth import need
-from haulbook.db import get_db
-from haulbook.models import ROLES, AuditEvent, User, UserSession, Warehouse
-from haulbook.routes.common import clean_email, clean_text, iso, user_out
-from haulbook.security import hash_password, password_problem
+from stowline import audit
+from stowline.auth import need
+from stowline.db import get_db
+from stowline.models import ROLES, AuditEvent, User, UserSession, Warehouse
+from stowline.routes.common import clean_email, clean_text, iso, user_out
+from stowline.security import hash_password, password_problem
 
 router = APIRouter(prefix="/api", tags=["admin"])
 admin = need("users.manage")
@@ -21,7 +21,7 @@ admin = need("users.manage")
 
 def _temp_password() -> str:
     words = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
-    return f"Hb-{words}-{secrets.randbelow(90) + 10}"
+    return f"Sl-{words}-{secrets.randbelow(90) + 10}"
 
 
 @router.get("/users")

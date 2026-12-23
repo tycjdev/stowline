@@ -5,7 +5,7 @@ import threading
 from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from haulbook import gs1
+from stowline import gs1
 from tests.conftest import Client, loc, make_product, make_user, make_wh
 
 TODAY = date.today()
@@ -333,7 +333,7 @@ def test_api_keys_and_webhooks(admin):
     r = api.c.post("/api/sales-orders", headers=h, json={"customer_id": cust["id"], "warehouse_id": wh["id"], "lines": [{"product_id": p["id"], "qty": 1}]})
     assert r.status_code == 200  # no CSRF token needed with a key
     assert api.c.post("/api/products", headers=h, json={"sku": "X", "name": "X", "uom_id": 1}).status_code == 403  # sales role
-    assert all(u["email"] != f"api-{key['prefix']}@keys.haulbook.invalid" for u in admin.ok("get", "/api/users"))
+    assert all(u["email"] != f"api-{key['prefix']}@keys.stowline.invalid" for u in admin.ok("get", "/api/users"))
     log = admin.ok("get", "/api/audit")["items"]
     assert any(e["user"] == "API: Shop sync" for e in log)
     admin.ok("delete", f"/api/api-keys/{key['id']}")
@@ -344,11 +344,11 @@ def test_api_keys_and_webhooks(admin):
     hook = admin.ok("post", "/api/webhooks", json={"url": f"http://127.0.0.1:{srv.server_port}/in", "events": ["sales_order.confirmed"]})
     so = admin.ok("post", "/api/sales-orders", json={"customer_id": cust["id"], "warehouse_id": wh["id"], "lines": [{"product_id": p["id"], "qty": 1}]})
     admin.ok("post", f"/api/sales-orders/{so['id']}/action", json={"action": "confirm"})
-    from haulbook.events import deliver_due
+    from stowline.events import deliver_due
     assert deliver_due() == 1
     headers, body = Catcher.got[-1]
-    assert headers["X-Haulbook-Event"] == "sales_order.confirmed"
-    assert headers["X-Haulbook-Signature"] == "sha256=" + hmac.new(hook["secret"].encode(), body, hashlib.sha256).hexdigest()
+    assert headers["X-Stowline-Event"] == "sales_order.confirmed"
+    assert headers["X-Stowline-Signature"] == "sha256=" + hmac.new(hook["secret"].encode(), body, hashlib.sha256).hexdigest()
     assert json.loads(body)["data"]["number"] == so["number"]
     out = admin.ok("post", f"/api/webhooks/{hook['id']}/test")
     assert out["deliveries"][0]["event"] == "ping" and out["deliveries"][0]["status"] == "sent"
@@ -389,7 +389,7 @@ def test_reports_and_labels_respond(admin):
 
 
 def test_low_stock_webhook_event(admin, db):
-    from haulbook.models import WebhookDelivery
+    from stowline.models import WebhookDelivery
     wh = make_wh(admin)
     p = make_product(admin, "LOW-1", reorder_point=10)
     admin.ok("post", "/api/webhooks", json={"url": "https://example.com/hook", "events": ["stock.low"]})

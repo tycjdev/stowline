@@ -82,10 +82,10 @@ try {
   step = 'sign-in';
   await waitText(w, 'Demo accounts');
   ok(byText(w, '.demo button', 'Admin'), 'sign-in page offers demo accounts');
-  await signIn(w, 'admin@demo.haulbook', 'wrong-password-1');
+  await signIn(w, 'admin@demo.stowline', 'wrong-password-1');
   await waitText(w, "don't match");
   ok(true, 'wrong password is refused with a message');
-  await signIn(w, 'admin@demo.haulbook', 'Haulbook-admin-1');
+  await signIn(w, 'admin@demo.stowline', 'Stowline-admin-1');
   await waitText(w, 'Stock value');
   ok(text(w).includes('Bayanihan Distribution Corp.'), 'dashboard shows company and stock value');
   ok($$(w, '.chart rect').length === 28, 'flow chart has 14 days × 2 bars');
@@ -259,7 +259,7 @@ try {
   click(w, '.modal .ft button', 'Add person');
   await waitText(w, 'Temporary password');
   const temp = $(w, '.modal code').textContent;
-  ok(temp.startsWith('Hb-'), 'adding a person shows a one-time temporary password');
+  ok(temp.startsWith('Sl-'), 'adding a person shows a one-time temporary password');
   await go(w, 'audit', 'Audit log');
   await waitFor(w, () => text(w).includes(`Added Tess Tester`), 'audit entry');
   ok(text(w).includes(`${SKU}`), 'audit log records the product, operations and the new person');
@@ -285,7 +285,7 @@ try {
 
   step = 'sales role';
   w = await browser();
-  await signIn(w, 'sales@demo.haulbook', 'Haulbook-sales-1');
+  await signIn(w, 'sales@demo.stowline', 'Stowline-sales-1');
   await waitText(w, 'Units on hand');
   ok(!$$(w, '.nav a').some((a) => a.textContent.includes('Receive goods')) && $$(w, '.nav a').some((a) => a.textContent.includes('Sales orders')), 'sales sees sales orders but not receiving');
   await go(w, 'operations/new/receipt', "Your role can't do this");
@@ -293,7 +293,7 @@ try {
 
   // ------------------------------------------------------------ v2: documents and money, as admin
   w = await browser();
-  await signIn(w, 'admin@demo.haulbook', 'Haulbook-admin-1');
+  await signIn(w, 'admin@demo.stowline', 'Stowline-admin-1');
   await waitText(w, 'Stock value');
   step = 'dashboard work';
   await waitText(w, 'Waiting on someone');

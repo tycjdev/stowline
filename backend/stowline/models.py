@@ -27,7 +27,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from haulbook.db import Base
+from stowline.db import Base
 
 QTY = Numeric(18, 4)
 MONEY = Numeric(18, 4)

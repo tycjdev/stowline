@@ -7,12 +7,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit
-from haulbook.auth import need, require_user
-from haulbook.db import get_db
-from haulbook.models import INCOTERMS, Currency, Invoice, Partner, SupplierBill, Tax, User
-from haulbook.money import next_doc_number
-from haulbook.routes.common import clean_email, clean_text, iso, num
+from stowline import audit
+from stowline.auth import need, require_user
+from stowline.db import get_db
+from stowline.models import INCOTERMS, Currency, Invoice, Partner, SupplierBill, Tax, User
+from stowline.money import next_doc_number
+from stowline.routes.common import clean_email, clean_text, iso, num
 
 router = APIRouter(prefix="/api", tags=["partners"])
 

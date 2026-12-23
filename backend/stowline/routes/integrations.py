@@ -12,16 +12,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from haulbook import audit, events, gs1
-from haulbook.auth import can, need
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, events, gs1
+from stowline.auth import can, need
+from stowline.db import get_db
+from stowline.models import (
     ROLES, ApiKey, Category, Location, Partner, Product, Uom, User, Warehouse, Webhook, WebhookDelivery,
 )
-from haulbook.money import next_doc_number
-from haulbook.routes.common import app_settings, iso
-from haulbook.security import hash_password, hash_token
-from haulbook.stock import StockError, create_operation, lot_for, post_move, virtual_location
+from stowline.money import next_doc_number
+from stowline.routes.common import app_settings, iso
+from stowline.security import hash_password, hash_token
+from stowline.stock import StockError, create_operation, lot_for, post_move, virtual_location
 
 router = APIRouter(prefix="/api", tags=["import and integrations"])
 
@@ -54,7 +54,7 @@ def template(kind: str, _=Depends(need("import"))):
     w.writerow(TEMPLATES[kind])
     w.writerow(EXAMPLES[kind])
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
-                             headers={"Content-Disposition": f'attachment; filename="haulbook-{kind}-template.csv"'})
+                             headers={"Content-Disposition": f'attachment; filename="stowline-{kind}-template.csv"'})
 
 
 class ImportIn(BaseModel):
@@ -191,7 +191,7 @@ def _import_partner(db: Session, r: dict) -> bool:
             setattr(p, k, r[k][:n])
     p.country = (r.get("country") or "")[:2].upper() or p.country
     if r.get("currency"):
-        from haulbook.models import Currency
+        from stowline.models import Currency
         if not db.get(Currency, r["currency"].upper()):
             raise ValueError(f"currency {r['currency']} isn't set up in Settings")
         p.currency = r["currency"].upper()
@@ -269,8 +269,8 @@ def create_key(body: KeyIn, request: Request, db: Session = Depends(get_db), me:
     if not name:
         raise HTTPException(422, "Give the key a name, such as the system that will use it.")
     prefix = secrets.token_hex(4)
-    secret = f"hb_{prefix}_{secrets.token_urlsafe(32)}"
-    u = User(email=f"api-{prefix}@keys.haulbook.invalid", name=f"API: {name}", role=body.role,
+    secret = f"sl_{prefix}_{secrets.token_urlsafe(32)}"
+    u = User(email=f"api-{prefix}@keys.stowline.invalid", name=f"API: {name}", role=body.role,
              password_hash=hash_password(secrets.token_urlsafe(32)), is_api=True)
     db.add(u)
     db.flush()
@@ -367,7 +367,7 @@ def test_hook(hid: int, db: Session = Depends(get_db), me: User = Depends(need("
     if h is None:
         raise HTTPException(404, "That webhook doesn't exist.")
     db.add(WebhookDelivery(webhook_id=h.id, event="ping", payload={"event": "ping", "created_at": datetime.now(UTC).isoformat(),
-                                                                  "data": {"message": "Test from Haulbook"}}))
+                                                                  "data": {"message": "Test from Stowline"}}))
     db.commit()
     events.deliver_due()
     db.expire_all()

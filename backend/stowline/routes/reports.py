@@ -7,12 +7,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from haulbook.auth import need
-from haulbook.db import get_db
-from haulbook.models import Category, CostLayer, Location, Product, StockQuant, Warehouse
-from haulbook.routes.common import num
-from haulbook.routes.stock import _csv
-from haulbook.stock import money
+from stowline.auth import need
+from stowline.db import get_db
+from stowline.models import Category, CostLayer, Location, Product, StockQuant, Warehouse
+from stowline.routes.common import num
+from stowline.routes.stock import _csv
+from stowline.stock import money
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -73,8 +73,8 @@ from datetime import timedelta  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
 
-from haulbook.models import Invoice, InvoiceLine, Partner, StockMove, SupplierBill, SupplierBillLine  # noqa: E402
-from haulbook.auth import can, require_user  # noqa: E402
+from stowline.models import Invoice, InvoiceLine, Partner, StockMove, SupplierBill, SupplierBillLine  # noqa: E402
+from stowline.auth import can, require_user  # noqa: E402
 
 OUT_USAGES = ("customer", "scrap")
 

@@ -1,7 +1,7 @@
 """Demo company: three warehouses, about two dozen products, four months of stock history, and current
 purchase orders, sales orders, shipments, invoices, bills, payments, returns and a count in progress.
 
-Run with `python -m haulbook.demo`. It does nothing when the database already has accounts.
+Run with `python -m stowline.demo`. It does nothing when the database already has accounts.
 All names, GTINs and companies here are made up for the demo.
 """
 
@@ -12,23 +12,23 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 
-from haulbook import gs1
-from haulbook.db import SessionLocal
-from haulbook.models import (
+from stowline import gs1
+from stowline.db import SessionLocal
+from stowline.models import (
     AppSettings, AuditEvent, Category, Location, Lot, Packaging, Product, ReorderRule, StockQuant, Uom, User, Warehouse,
 )
-from haulbook.routes.config import apply_preset
-from haulbook.routes.places import DEFAULT_LOCATIONS
-from haulbook.routes.stock import allocate
-from haulbook.security import hash_password
-from haulbook.stock import StockError, create_operation, lot_for, post_move, virtual_location
+from stowline.routes.config import apply_preset
+from stowline.routes.places import DEFAULT_LOCATIONS
+from stowline.routes.stock import allocate
+from stowline.security import hash_password
+from stowline.stock import StockError, create_operation, lot_for, post_move, virtual_location
 
 USERS = [
-    ("admin@demo.haulbook", "Maria Santos", "admin", "Haulbook-admin-1"),
-    ("warehouse@demo.haulbook", "Jun Reyes", "warehouse", "Haulbook-warehouse-1"),
-    ("purchasing@demo.haulbook", "Liza Gomez", "purchasing", "Haulbook-purchasing-1"),
-    ("sales@demo.haulbook", "Paolo Cruz", "sales", "Haulbook-sales-1"),
-    ("viewer@demo.haulbook", "Grace Tan", "viewer", "Haulbook-viewer-1"),
+    ("admin@demo.stowline", "Maria Santos", "admin", "Stowline-admin-1"),
+    ("warehouse@demo.stowline", "Jun Reyes", "warehouse", "Stowline-warehouse-1"),
+    ("purchasing@demo.stowline", "Liza Gomez", "purchasing", "Stowline-purchasing-1"),
+    ("sales@demo.stowline", "Paolo Cruz", "sales", "Stowline-sales-1"),
+    ("viewer@demo.stowline", "Grace Tan", "viewer", "Stowline-viewer-1"),
 ]
 
 WAREHOUSES = [
@@ -369,8 +369,8 @@ SUPPLIER_INFO = {
 
 
 def commerce(db, users, whs, products) -> None:
-    from haulbook.routes import config as rc, invoicing as ri, partners as rp, purchasing as rpo, returns_counts as rr, sales as rs
-    from haulbook.routes.lines import LineIn
+    from stowline.routes import config as rc, invoicing as ri, partners as rp, purchasing as rpo, returns_counts as rr, sales as rs
+    from stowline.routes.lines import LineIn
 
     admin, purch, sales, wh_user = users["admin"], users["purchasing"], users["sales"], users["warehouse"]
     today = date.today()
@@ -483,7 +483,7 @@ def commerce(db, users, whs, products) -> None:
     inv = ri.post_invoice(inv["id"], None, db, sales)
     ri.record_payment(ri.PaymentIn(direction="in", partner_id=cust["Metro Fresh Supermarket"], amount=Decimal(str(inv["total"])), method="bank",
                                    reference="MF remittance 55120"), None, db, sales)
-    from haulbook.models import StockMove
+    from stowline.models import StockMove
     mv = db.scalar(select(StockMove).where(StockMove.so_line_id == ln["BEV-WTR-500"]["id"], StockMove.kind == "shipment"))
     ret = rr.create_return(rr.ReturnIn(kind="customer", sales_order_id=o1["id"], reason="Shrink-wrap torn, bottles crushed in transit",
                                        lines=[rr.ReturnLineIn(product_id=P["BEV-WTR-500"].id, qty=Decimal(24), disposition="quarantine",

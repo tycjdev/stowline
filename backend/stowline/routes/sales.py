@@ -8,19 +8,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit, events, gs1
-from haulbook.auth import can, check_warehouse, need, require_user
-from haulbook.db import get_db
-from haulbook.models import (
+from stowline import audit, events, gs1
+from stowline.auth import can, check_warehouse, need, require_user
+from stowline.db import get_db
+from stowline.models import (
     INCOTERMS, SHIP_STATUS, Carrier, Invoice, Location, Lot, Package, PackageLine, Partner, PickWave, Product,
     Reservation, SalesOrder, SalesOrderLine, Shipment, StockQuant, User, Warehouse,
 )
-from haulbook.money import D, ZERO, next_doc_number, price_line, tax_or_default, to_base, total_doc
-from haulbook.routes.common import app_settings, clean_text, iso, num
-from haulbook.routes.lines import LineIn, doc_money, line_out, money_out, set_lines
-from haulbook.routes.partners import open_balance
-from haulbook.routes.stock import allocate
-from haulbook.stock import StockError, create_operation, fmt_qty, next_number, post_move, reserve, unreserve, virtual_location
+from stowline.money import D, ZERO, next_doc_number, price_line, tax_or_default, to_base, total_doc
+from stowline.routes.common import app_settings, clean_text, iso, num
+from stowline.routes.lines import LineIn, doc_money, line_out, money_out, set_lines
+from stowline.routes.partners import open_balance
+from stowline.routes.stock import allocate
+from stowline.stock import StockError, create_operation, fmt_qty, next_number, post_move, reserve, unreserve, virtual_location
 
 router = APIRouter(prefix="/api", tags=["sales"])
 OPEN = ("draft", "confirmed", "picking", "packed", "partial")

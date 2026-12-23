@@ -45,7 +45,7 @@ export function partnersOf(role) {
 
 export const INCOTERMS = ['EXW', 'FCA', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP', 'FAS', 'FOB', 'CFR', 'CIF'];
 
-// Same arithmetic as the server (haulbook.money.price_line), for live totals while typing.
+// Same arithmetic as the server (stowline.money.price_line), for live totals while typing.
 export function priceLine(l, tax, includeTax, decimals = 2) {
   const f = 10 ** decimals;
   const round = (v) => Math.round((v + Number.EPSILON) * f) / f;

@@ -3,13 +3,13 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from haulbook import audit
-from haulbook.auth import current_session, end_session, require_user, start_session
-from haulbook.db import get_db
-from haulbook.models import User, UserSession
-from haulbook.routes.config import apply_preset
-from haulbook.routes.common import app_settings, clean_email, clean_text, login_throttle, settings_out, user_out
-from haulbook.security import hash_password, password_problem, verify_password
+from stowline import audit
+from stowline.auth import current_session, end_session, require_user, start_session
+from stowline.db import get_db
+from stowline.models import User, UserSession
+from stowline.routes.config import apply_preset
+from stowline.routes.common import app_settings, clean_email, clean_text, login_throttle, settings_out, user_out
+from stowline.security import hash_password, password_problem, verify_password
 
 router = APIRouter(prefix="/api", tags=["sign-in"])
 
@@ -66,7 +66,7 @@ class SetupIn(BaseModel):
 def first_setup(body: SetupIn, request: Request, response: Response, db: Session = Depends(get_db)):
     """Creates the first admin. Only works while there are no accounts at all."""
     if db.scalar(select(func.count(User.id))) > 0:
-        raise HTTPException(409, "Haulbook is already set up. Sign in instead.")
+        raise HTTPException(409, "Stowline is already set up. Sign in instead.")
     if p := password_problem(body.password):
         raise HTTPException(422, p)
     user = User(email=clean_email(body.email), name=clean_text(body.name, 120, "Name", True), role="admin",

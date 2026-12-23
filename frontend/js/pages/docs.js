@@ -93,7 +93,7 @@ export function edit(kind) {
     const partnerSel = select([{ value: '', label: `Pick a ${K.partner}…` }, ...partners.map((p) => ({ value: p.id, label: `${p.name} (${p.code})` }))],
       v[K.partnerKey] ?? query.partner_id ?? '');
     const f = {
-      warehouse_id: select(whs.map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` })), v.warehouse_id ?? localStorage.getItem('haulbook.warehouse') ?? whs[0]?.id),
+      warehouse_id: select(whs.map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` })), v.warehouse_id ?? localStorage.getItem('stowline.warehouse') ?? whs[0]?.id),
       date: h('input', { type: 'date', value: (v.order_date || v.invoice_date || v.bill_date || todayISO()) }),
       date2: h('input', { type: 'date', value: v.expected_date || v.requested_date || v.due_date || '' }),
       ref: h('input', { value: v.supplier_ref || v.customer_ref || '', placeholder: kind === 'po' ? "Supplier's quote or reference" : "Customer's PO number" }),

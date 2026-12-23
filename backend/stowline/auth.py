@@ -6,12 +6,12 @@ from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from haulbook.config import get_settings
-from haulbook.db import get_db
-from haulbook.models import ApiKey, User, UserSession
-from haulbook.security import hash_token, new_token
+from stowline.config import get_settings
+from stowline.db import get_db
+from stowline.models import ApiKey, User, UserSession
+from stowline.security import hash_token, new_token
 
-SESSION_COOKIE = "haulbook_session"
+SESSION_COOKIE = "stowline_session"
 CSRF_HEADER = "x-csrf-token"
 SAFE = {"GET", "HEAD", "OPTIONS"}
 
@@ -71,7 +71,7 @@ class KeySession:
 
 def current_session(request: Request, db: Session = Depends(get_db)) -> UserSession | KeySession | None:
     auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer hb_"):
+    if auth.lower().startswith("bearer sl_"):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_token(auth[7:].strip()), ApiKey.revoked_at.is_(None)))
         if key is None:
             raise HTTPException(401, "That API key is not valid or was revoked.")
