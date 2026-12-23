@@ -1,0 +1,34 @@
+[project]
+name = "haulbook"
+version = "2.0.0"
+description = "Haulbook: logistics and inventory management (warehouses, stock ledger, purchasing, orders, shipping)."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "alembic>=1.13",
+  "argon2-cffi>=23.1",
+  "pydantic-settings>=2.4",
+  "email-validator>=2.1",
+  "fpdf2>=2.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["haulbook*"]
+
+[tool.setuptools.package-data]
+haulbook = ["fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]

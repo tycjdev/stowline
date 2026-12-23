@@ -1,0 +1,8 @@
+.env
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+tests-e2e/node_modules/
+tests-e2e/bundle.js
+tests-e2e/package*.json
