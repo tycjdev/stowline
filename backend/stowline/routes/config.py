@@ -109,7 +109,7 @@ def update_settings(body: SettingsIn, request: Request, db: Session = Depends(ge
             raise HTTPException(422, "A GS1 company prefix is 6 to 12 digits.")
         data["gs1_company_prefix"] = v or None
     if data.get("brand_color") is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", data["brand_color"]):
-        raise HTTPException(422, "The brand colour must look like #0b6e8a.")
+        raise HTTPException(422, "The brand colour must look like #2f5bea.")
     if "logo_data" in data:
         v = data["logo_data"] or ""
         if v:

@@ -62,7 +62,7 @@ export function list(kind) {
       if (kind === 'po') cols.push({ label: 'Received', num: true, render: (r) => `${r.received_pct}%` });
       if (kind === 'so') cols.push({ label: 'Shipped', num: true, render: (r) => `${r.shipped_pct}%` }, { label: 'Invoiced', num: true, render: (r) => `${r.invoiced_pct}%` });
       if (kind === 'invoice' || kind === 'bill') cols.push({ label: 'Due', render: (r) => date(r.due_date) }, { label: 'Open', num: true, render: (r) => money(r.open, null, r.currency) });
-      cols.push({ label: 'Total', num: true, render: (r) => money(r.total, null, r.currency) });
+      if (!data.items[0]?.prices_hidden) cols.push({ label: 'Total', num: true, render: (r) => money(r.total, null, r.currency) });
       clear(body, table(cols, data.items, { onRow: (r) => go(`${K.path}/${r.id}`), empty: `No ${K.title.toLowerCase()} match.` }),
         data.total > data.per_page ? pager(data, (p) => { state.page = p; load(); }) : null);
     }
@@ -148,7 +148,7 @@ export function edit(kind) {
     const lines = (v.lines || []).map((l) => ({ ...l, product: l.product_id ? { id: l.product_id, sku: l.sku, name: l.description, uom: { symbol: l.uom }, packagings: [] } : null }));
     for (const l of lines) if (l.product_id) get(`/products/${l.product_id}`).then((p) => { l.product = p; renderLines(); });
     const tbody = h('tbody');
-    const totals = h('div', { class: 'card kpi', style: { minWidth: '280px' } });
+    const totals = h('div', { class: 'totals' });
     const blank = () => ({ product: null, description: '', qty: '', packaging_id: '', unit_price: '', discount_pct: 0, tax_id: defaultTax?.id ?? '', tax_touched: false });
     const taxOf = (l) => activeTaxes.find((t) => String(t.id) === String(l.tax_id)) || taxList.find((t) => String(t.id) === String(l.tax_id));
     const decimals = () => curs.find((c) => c.code === f.currency.value)?.decimals ?? 2;
@@ -161,9 +161,8 @@ export function edit(kind) {
         sub += r.subtotal; tax += r.tax; tot += r.total;
       }
       const cur = f.currency.value;
-      clear(totals, h('div', { class: 'row' }, h('span', { class: 'label grow' }, 'Subtotal'), h('span', { class: 'num' }, money(sub, null, cur))),
-        h('div', { class: 'row' }, h('span', { class: 'label grow' }, app.settings.tax_label || 'Tax'), h('span', { class: 'num' }, money(tax, null, cur))),
-        h('div', { class: 'row', style: { marginTop: '6px' } }, h('b', { class: 'grow' }, 'Total'), h('b', { class: 'num', style: { fontSize: '18px' } }, money(tot, null, cur))));
+      const row = (k, v, strong) => h('div', { class: 'row' + (strong ? ' strong' : '') }, h('span', { class: 'grow' }, k), h('span', { class: 'num' }, money(v, null, cur)));
+      clear(totals, row('Subtotal', sub), row(app.settings.tax_label || 'Tax', tax), row('Total', tot, true));
       tbody.querySelectorAll('[data-amount]').forEach((el, i) => {
         const l = lines.filter((x) => x.product || x.description || x.qty)[i];
         if (l) el.textContent = money(priceLine(l, taxOf(l), f.incl.checked, decimals())[f.incl.checked ? 'total' : 'subtotal'], null, cur);
@@ -241,7 +240,8 @@ export function edit(kind) {
           lines: ls.map((l) => ({ id: l.id || null, product_id: l.product?.id || null, description: l.description || '', qty: Number(l.qty),
             packaging_id: l.packaging_id ? Number(l.packaging_id) : null, unit_price: l.unit_price === '' ? null : Number(l.unit_price),
             discount_pct: Number(l.discount_pct || 0), tax_id: l.tax_id ? Number(l.tax_id) : null,
-            ...(l.po_line_id ? { po_line_id: l.po_line_id } : {}), ...(l.so_line_id ? { so_line_id: l.so_line_id } : {}) })),
+            ...(l.po_line_id ? { po_line_id: l.po_line_id } : {}), ...(l.so_line_id ? { so_line_id: l.so_line_id } : {}),
+            ...(l.credit_line_id ? { credit_line_id: l.credit_line_id } : {}) })),
         };
         if (f.currency.value !== base && f.fx.value) body.fx_rate = Number(f.fx.value);
         if (kind === 'po' || kind === 'so') {
@@ -268,26 +268,26 @@ export function edit(kind) {
 // ---------------------------------------------------------------- shared view pieces
 
 export function moneyLines(doc, extraCols = []) {
-  const cur = doc.currency;
+  const cur = doc.currency, priced = !doc.prices_hidden;
   return table([
-    { label: 'Product', render: (l) => h('div', l.sku ? h('a', { class: 'sku', href: `#/products/${l.product_id}` }, l.sku) : null, h('div', { class: l.sku ? 'muted small' : '' }, l.description)) },
+    { label: 'Product', cls: 'wide', render: (l) => h('div', l.sku ? h('a', { class: 'sku', href: `#/products/${l.product_id}` }, l.sku) : null, h('div', { class: l.sku ? 'muted small' : '' }, l.description)) },
     { label: 'Qty', num: true, render: (l) => `${qty(l.qty)} ${l.packaging || l.uom || ''}` },
-    { label: 'Unit price', num: true, render: (l) => money(l.unit_price, null, cur) },
-    { label: 'Disc.', num: true, render: (l) => (l.discount_pct ? `${qty(l.discount_pct)}%` : '') },
-    { label: 'Tax', render: (l) => l.tax_name },
+    priced ? { label: 'Unit price', num: true, render: (l) => money(l.unit_price, null, cur) } : null,
+    priced && doc.lines.some((l) => l.discount_pct) ? { label: 'Disc.', num: true, render: (l) => (l.discount_pct ? `${qty(l.discount_pct)}%` : '') } : null,
+    priced ? { label: 'Tax', cls: 'nowrap', render: (l) => l.tax_name } : null,
     ...extraCols,
-    { label: 'Amount', num: true, render: (l) => money(doc.prices_include_tax ? l.line_total : l.line_subtotal, null, cur) },
-  ], doc.lines);
+    priced ? { label: 'Amount', num: true, render: (l) => money(doc.prices_include_tax ? l.line_total : l.line_subtotal, null, cur) } : null,
+  ].filter(Boolean), doc.lines);
 }
 
 export function totalsBox(doc, extra = []) {
+  if (doc.prices_hidden) return null;
   const cur = doc.currency;
   const rows = [['Subtotal' + (doc.prices_include_tax ? ' (excl. tax)' : ''), money(doc.subtotal, null, cur)], [app.settings.tax_label || 'Tax', money(doc.tax_total, null, cur)],
     ['Total', money(doc.total, null, cur), true], ...extra];
-  return h('div', { class: 'card kpi', style: { minWidth: '300px', marginLeft: 'auto' } },
-    rows.map(([k, v, strong]) => h('div', { class: 'row', style: strong ? { marginTop: '6px' } : {} }, strong ? h('b', { class: 'grow' }, k) : h('span', { class: 'label grow' }, k),
-      strong ? h('b', { class: 'num', style: { fontSize: '18px' } }, v) : h('span', { class: 'num' }, v))),
-    doc.currency !== app.settings.currency ? h('div', { class: 'note' }, `1 ${doc.currency} = ${doc.fx_rate} ${app.settings.currency} · ${money(doc.total * doc.fx_rate)}`) : null);
+  return h('div', { class: 'totals' },
+    rows.map(([k, v, strong]) => h('div', { class: 'row' + (strong ? ' strong' : '') }, h('span', { class: 'grow' }, k), h('span', { class: 'num' }, v))),
+    doc.currency !== app.settings.currency ? h('div', { class: 'muted small' }, `1 ${doc.currency} = ${doc.fx_rate} ${app.settings.currency} · ${money(doc.total * doc.fx_rate)}`) : null);
 }
 
 export function pdfButton(url, label = 'PDF') {

@@ -1,7 +1,7 @@
 // App start-up: session, sign-in, the shell (sidebar + top bar) and a small hash router.
 import { api, get, post, setCsrf, whenSignedOut } from './api.js';
 import { app, can, go, setSession } from './state.js';
-import { ICONS, ROLE_LABEL, alertBox, busy, clear, field, h, select, setFormats, svg, toast } from './ui.js';
+import { ICONS, ROLE_LABEL, alertBox, busy, clear, field, h, select, setFormats, svg, toast, watchTables } from './ui.js';
 import * as dashboard from './pages/dashboard.js';
 import * as products from './pages/products.js';
 import * as places from './pages/places.js';
@@ -16,6 +16,7 @@ import * as money from './pages/money.js';
 import * as more from './pages/more.js';
 
 const root = document.getElementById('root');
+watchTables(document.body);
 
 // route pattern -> handler(params, contentEl, query)
 const ROUTES = [
@@ -79,25 +80,25 @@ const ROUTES = [
 const NAV = [
   { group: null, items: [['', 'Dashboard', 'dash']] },
   { group: 'Sales', items: [
-    ['sales-orders', 'Sales orders', 'ops'], ['shipments', 'Shipments', 'box'], ['invoices', 'Invoices', 'ledger', 'finance.view'],
-    ['returns', 'Returns', 'ops'], ['partners?role=customer', 'Customers', 'users'],
+    ['sales-orders', 'Sales orders', 'cart'], ['shipments', 'Shipments', 'truck'], ['invoices', 'Invoices', 'invoice', 'finance.view'],
+    ['returns', 'Returns', 'undo'], ['partners?role=customer', 'Customers', 'users'],
   ] },
   { group: 'Purchasing', items: [
-    ['purchase-orders', 'Purchase orders', 'ops'], ['bills', 'Supplier bills', 'ledger', 'finance.view'],
-    ['partners?role=supplier', 'Suppliers', 'users'],
+    ['purchase-orders', 'Purchase orders', 'clipboard'], ['bills', 'Supplier bills', 'bill', 'finance.view'],
+    ['partners?role=supplier', 'Suppliers', 'factory'],
   ] },
   { group: 'Warehouse', items: [
-    ['stock', 'Stock on hand', 'stack'], ['waves', 'Pick waves', 'box'], ['operations/new/receipt', 'Receive goods', 'down', 'stock.receive'],
-    ['operations/new/transfer', 'Move stock', 'ops', 'stock.move'], ['transit', 'In transit', 'ops'],
-    ['counts', 'Stock counts', 'stack'], ['operations/new/adjustment', 'Adjust', 'ops', 'stock.adjust'],
-    ['operations', 'All operations', 'ledger'],
-    ['low-stock', 'Low stock', 'alert', null, 'low'], ['lots', 'Lots & expiry', 'box'], ['ledger', 'Stock ledger', 'ledger'],
+    ['stock', 'Stock on hand', 'stack'], ['waves', 'Pick waves', 'route'], ['operations/new/receipt', 'Receive goods', 'inbox', 'stock.receive'],
+    ['operations/new/transfer', 'Move stock', 'move', 'stock.move'], ['transit', 'In transit', 'transit'],
+    ['counts', 'Stock counts', 'count'], ['operations/new/adjustment', 'Adjust stock', 'sliders', 'stock.adjust'],
+    ['operations', 'All operations', 'list'],
+    ['low-stock', 'Low stock', 'alert', null, 'low'], ['lots', 'Lots and expiry', 'calendar'], ['ledger', 'Stock ledger', 'book'],
   ] },
-  { group: 'Money', items: [['payments', 'Payments', 'ledger', 'finance.view'], ['aging', 'Aging', 'alert', 'finance.view'],
-    ['valuation', 'Stock valuation', 'ledger', 'costs.view'], ['reports', 'Reports', 'dash']] },
-  { group: 'Catalogue', items: [['products', 'Products', 'box'], ['categories', 'Categories', 'stack'], ['warehouses', 'Warehouses', 'wh']] },
-  { group: 'Admin', items: [['users', 'People', 'users', 'users.manage'], ['settings', 'Settings', 'gear', 'settings.edit'],
-    ['import', 'Import CSV', 'down', 'import'], ['integrations', 'API & webhooks', 'gear', 'integrations'], ['audit', 'Audit log', 'audit', 'audit.view']] },
+  { group: 'Money', items: [['payments', 'Payments', 'card', 'finance.view'], ['aging', 'Aging', 'clock', 'finance.view'],
+    ['valuation', 'Stock valuation', 'coins', 'costs.view'], ['reports', 'Reports', 'chart']] },
+  { group: 'Catalogue', items: [['products', 'Products', 'box'], ['categories', 'Categories', 'tag'], ['warehouses', 'Warehouses', 'wh']] },
+  { group: 'Admin', items: [['users', 'People', 'people', 'users.manage'], ['settings', 'Settings', 'gear', 'settings.edit'],
+    ['import', 'Import CSV', 'upload', 'import'], ['integrations', 'API and webhooks', 'plug', 'integrations'], ['audit', 'Audit log', 'audit', 'audit.view']] },
 ];
 
 function match(path) {
@@ -110,9 +111,6 @@ function match(path) {
   }
   return [null, {}];
 }
-
-
-
 
 function currentPath() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -134,7 +132,7 @@ function buildShell() {
       nav.append(a);
     }
   }
-  const scanInput = h('input', { type: 'search', placeholder: 'Scan or type a barcode, SKU, GTIN, lot or bin…', 'aria-label': 'Scan or search' });
+  const scanInput = h('input', { type: 'search', placeholder: 'Scan or search', 'aria-label': 'Scan or search' });
   scanInput.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter' || !scanInput.value.trim()) return;
     const code = scanInput.value;
@@ -149,14 +147,16 @@ function buildShell() {
   });
   const content = h('main', { class: 'content', id: 'content', tabindex: '-1' });
   const u = app.user;
+  const menuBtn = h('button', { type: 'button', class: 'menu', 'aria-label': 'Menu', 'aria-expanded': 'false', onclick: () => openMenu(true) }, svg(ICONS.menu));
   shell = h('div', { class: 'app' },
-    h('aside', { class: 'side' },
+    h('aside', { class: 'side', id: 'side' },
       h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Stowline', h('small', app.settings.company_name))),
       nav,
       h('div', { class: 'me' }, h('b', u.name), ROLE_LABEL[u.role], ' · ', h('a', { href: '#/account' }, 'My account'), ' · ',
         h('a', { href: '#', onclick: (e) => { e.preventDefault(); signOut(); } }, 'Sign out'))),
+    h('div', { class: 'scrim', onclick: () => openMenu(false) }),
     h('div', { class: 'main' },
-      h('header', { class: 'top' }, h('div', { class: 'scan' }, svg(ICONS.scan), scanInput), h('div', { class: 'grow' }),
+      h('header', { class: 'top' }, menuBtn, h('div', { class: 'scan' }, svg(ICONS.scan), scanInput), h('div', { class: 'grow' }),
         can('sales.edit') ? h('a', { class: 'btn small', href: '#/sales-orders/new' }, svg(ICONS.plus), 'Sales order') : null,
         can('purchase.edit') ? h('a', { class: 'btn small', href: '#/purchase-orders/new' }, svg(ICONS.plus), 'Purchase order') : null,
         can('stock.receive') ? h('a', { class: 'btn small', href: '#/operations/new/receipt' }, svg(ICONS.plus), 'Receive') : null),
@@ -164,6 +164,15 @@ function buildShell() {
   clear(root, shell);
   refreshBadges();
 }
+
+function openMenu(on) {
+  if (!shell) return;
+  shell.classList.toggle('menu-open', on);
+  const b = shell.querySelector('.top .menu');
+  b.setAttribute('aria-expanded', String(on));
+  if (on) (shell.querySelector('.nav a.active') || shell.querySelector('.nav a')).focus();
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shell?.classList.contains('menu-open')) { openMenu(false); shell.querySelector('.top .menu').focus(); } });
 
 export async function refreshBadges() {
   try {
@@ -177,6 +186,7 @@ async function route() {
   if (!app.user) return;
   if (app.user.must_change_password) return admin.forcePassword(root, start);
   if (!shell || !document.body.contains(shell)) buildShell();
+  openMenu(false);
   const { path, query } = currentPath();
   const [fn, params] = match(path);
   const full = location.hash.replace(/^#\/?/, '');
@@ -205,6 +215,26 @@ async function signOut() {
   signIn();
 }
 
+// The picture on the sign-in page: a rack with parcels, drawn from the same shapes as the logo.
+function rack() {
+  const cols = 5, rows = 4, w = 132, hgt = 92, x0 = 40, y0 = 14;
+  const load = ['ab', 'c', 'ba', '', 'c', 'c', 'ab', '', 'b', 'aa', 'ba', 'a', 'c', 'ab', 'b', 'aa', 'ba', 'c', 'c', 'ba'];
+  const tone = ['#33446f', '#3f5285', '#2f5bea', '#33446f', '#f2b544', '#3f5285', '#4a5f97'];
+  let s = '', n = 0;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    let x = x0 + c * w + 14;
+    const floor = y0 + (r + 1) * hgt;
+    for (const k of load[r * cols + c]) {
+      const [bw, bh] = { a: [44, 38], b: [50, 56], c: [92, 48] }[k];
+      s += `<rect x="${x}" y="${floor - bh}" width="${bw}" height="${bh}" rx="3" fill="${tone[(n * 3 + r) % tone.length]}"/><path d="M${x + bw / 2} ${floor - bh}v${Math.round(bh * 0.34)}" stroke="#16213c" stroke-width="7" opacity=".32"/>`;
+      x += bw + 8; n++;
+    }
+  }
+  for (let r = 1; r <= rows; r++) s += `<path d="M${x0} ${y0 + r * hgt + 4}H${x0 + cols * w}" stroke="#fff" stroke-width="8"/>`;
+  for (let c = 0; c <= cols; c++) s += `<path d="M${x0 + c * w} ${y0 - 14}V${y0 + rows * hgt + 40}" stroke="#fff" stroke-width="8"/>`;
+  return svg(`<svg viewBox="0 0 740 408" aria-hidden="true">${s}</svg>`);
+}
+
 function signIn(message) {
   const email = h('input', { type: 'email', autocomplete: 'username', required: true });
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -220,13 +250,14 @@ function signIn(message) {
       begin(s);
     }, err);
   });
-  const demo = h('div', { class: 'demo', hidden: true }, 'Demo accounts: ',
+  const demo = h('div', { class: 'demo', hidden: !app.demo }, 'This is a demo company. Pick a job to look around as:', h('div', { class: 'who' },
     ...[['admin', 'Stowline-admin-1'], ['warehouse', 'Stowline-warehouse-1'], ['purchasing', 'Stowline-purchasing-1'],
       ['sales', 'Stowline-sales-1'], ['viewer', 'Stowline-viewer-1']].map(([r, p]) =>
-      h('button', { type: 'button', class: 'small', onclick: () => { email.value = `${r}@demo.stowline`; pw.value = p; } }, ROLE_LABEL[r])));
-  if (app.settings?.company_name === 'Bayanihan Distribution Corp.') demo.hidden = false;
-  clear(root, h('div', { class: 'auth' }, h('div', { class: 'box' },
-    h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Stowline', h('small', { style: { color: 'var(--ink-3)' } }, app.settings?.company_name || ''))),
+      h('button', { type: 'button', class: 'small', onclick: () => { email.value = `${r}@demo.stowline`; pw.value = p; form.requestSubmit(btn); } }, ROLE_LABEL[r]))));
+  clear(root, h('div', { class: 'auth' }, h('div', { class: 'scene' },
+    h('div', { class: 'say' }, h('h1', 'Everything in its place, and you know where.'),
+      h('p', 'Stock, purchasing, orders, shipping and invoices for a warehouse, in one app you run yourself.')), rack()), h('div', { class: 'box' },
+    h('div', { class: 'brand' }, svg(ICONS.logo), h('div', 'Stowline', h('small', app.settings?.company_name || ''))),
     form, demo)));
   email.focus();
 }
@@ -267,7 +298,7 @@ async function setup() {
         country: country.value === 'XX' ? '' : country.value, currency: cur.value, tax_id: taxId.value }));
     }, err);
   });
-  clear(root, h('div', { class: 'auth' }, h('div', { class: 'box', style: { width: 'min(460px, 100%)' } }, h('div', { class: 'brand' }, svg(ICONS.logo), 'Stowline'), form)));
+  clear(root, h('div', { class: 'auth solo' }, h('div', { class: 'box', style: { width: 'min(480px, calc(100% - 32px))' } }, h('div', { class: 'brand' }, svg(ICONS.logo), 'Stowline'), form)));
   company.focus();
 }
 
@@ -282,7 +313,7 @@ async function start() {
   try {
     begin(await api('/session'));
   } catch (e) {
-    clear(root, h('div', { class: 'auth' }, h('div', { class: 'box' }, alertBox('bad', e.message),
+    clear(root, h('div', { class: 'auth solo' }, h('div', { class: 'box' }, alertBox('bad', e.message),
       h('div', { class: 'spacer' }), h('button', { onclick: start }, 'Try again'))));
   }
 }

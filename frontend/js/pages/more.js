@@ -104,7 +104,10 @@ export async function returnDetail({ id }, content) {
     btns.push(actionButton(r.kind === 'customer' ? 'Book goods in' : 'Send goods back', async () => {
       if (!(await confirmBox('Process this return?', r.kind === 'customer' ? 'The goods are booked into stock, quarantine or scrap as each line says.' : 'The goods are taken out of stock and sent to the supplier.', 'Process'))) return;
       await post(`/returns/${r.id}/process`); toast(`${r.number} processed.`); returnDetail({ id }, content);
-    }, 'primary'));
+    }, 'primary'), actionButton('Cancel return', async () => {
+      if (!(await confirmBox('Cancel this return?', 'Nothing has moved yet, so nothing changes in stock.', 'Cancel return', true))) return;
+      await post(`/returns/${r.id}/cancel`); toast(`${r.number} cancelled.`); returnDetail({ id }, content);
+    }, 'danger'));
   }
   if (r.status === 'done' && r.kind === 'customer' && !r.credit_note_id && r.sales_order_id && can('invoice.edit')) {
     btns.push(h('a', { class: 'btn', href: `#/sales-orders/${r.sales_order_id}` }, 'Open the order to credit it'));
@@ -234,14 +237,14 @@ export async function reports(_p, content, query = {}) {
     if (data.total != null && typeof data.total !== 'object') summary.push(['Total', money(data.total)]);
     if (data.total?.turns != null) summary.push(['Turns', num(data.total.turns, 2)], ['Cost of goods out', money(data.total.cost_of_goods_out)]);
     if (data.summary) for (const [c, s] of Object.entries(data.summary)) summary.push([`Class ${c}`, `${s.products} products · ${s.share_pct}%`]);
-    clear(body, summary.length ? h('div', { class: 'grid k4', style: { marginBottom: '12px' } }, summary.map(([k, v]) => h('div', { class: 'card kpi' }, h('div', { class: 'label' }, k), h('div', { class: 'value' }, v)))) : null,
+    clear(body, summary.length ? h('div', { class: 'grid k4', style: { padding: '14px 18px' } }, summary.map(([k, v]) => h('div', { class: 'card kpi' }, h('div', { class: 'label' }, k), h('div', { class: 'value' }, v)))) : null,
       table(cols, items, { empty: 'Nothing for this period.' }));
   }
   const run = h('button', { onclick: () => load() }, 'Show');
   const csv = h('a', { class: 'btn', href: '#', onclick: (e) => { e.currentTarget.href = csvUrl(R.api, q()); } }, 'Download CSV');
   clear(content, pageHead('Reports', `Amounts in ${app.settings.currency}.`),
     h('div', { class: 'stack' }, h('div', { class: 'tabs' }, avail.map(([k, r]) => h('a', { class: `btn ${k === key ? 'primary' : ''}`, href: `#/reports?r=${k}` }, r.title))),
-      h('section', { class: 'card' }, h('h2', { style: { marginTop: 0 } }, R.title), h('p', { class: 'muted' }, R.sub),
+      h('section', { class: 'card' }, h('div', { style: { padding: '14px 18px 0' } }, h('h2', R.title), h('p', { class: 'muted', style: { margin: '2px 0 0' } }, R.sub)),
         h('div', { class: 'filters' }, usesDates ? [field('From', from), field('To', to)] : null, grp ? field('Group', grp) : null, usesDates ? run : null, h('span', { class: 'grow' }), csv), body)));
   await load();
 }
@@ -323,10 +326,11 @@ export async function integrations(_p, content) {
       actionButton('Send test', async () => { await post(`/webhooks/${w.id}/test`); toast('Test queued.'); setTimeout(reload, 1500); }),
       actionButton(w.is_active ? 'Pause' : 'Resume', async () => { await patch(`/webhooks/${w.id}`, { is_active: !w.is_active }); reload(); }),
       actionButton('Delete', async () => { if (await confirmBox('Delete this webhook?', 'Stowline stops sending events to it.', 'Delete', true)) { await del(`/webhooks/${w.id}`); reload(); } }, 'danger')),
-    h('div', { class: 'muted small', style: { margin: '6px 0' } }, `Events: ${w.events.join(', ')}`),
+    h('div', { class: 'muted small', style: { margin: '6px 0' } }, `Events: ${w.events.join(', ') || 'every event'}`),
     table([{ label: 'Event', key: 'event' }, { label: 'Status', render: (d) => statusBadge(d.status === 'sent' ? 'done' : d.status === 'failed' ? 'failed' : 'open', d.status) },
       { label: 'Tries', num: true, key: 'attempts' }, { label: 'Response', render: (d) => d.last_status_code || d.last_error || '—' },
-      { label: 'When', render: (d) => dateTime(d.sent_at || d.created_at) }], w.deliveries, { empty: 'Nothing sent yet.' })))
+      { label: 'When', render: (d) => dateTime(d.sent_at || d.created_at) },
+      { label: '', render: (d) => (d.status === 'failed' ? actionButton('Send again', async () => { await post(`/webhooks/${w.id}/deliveries/${d.id}/resend`); toast('Queued again.'); reload(); }) : '') }], w.deliveries, { empty: 'Nothing sent yet.' })))
     : h('p', { class: 'muted' }, 'No webhooks yet.'));
   const hookList = h('div', { class: 'stack' }, hookCards(hooks.items));
 

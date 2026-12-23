@@ -30,7 +30,6 @@ async function browser() {
   };
   w.scrollTo = () => {};
   w.print = () => { w.__printed = true; };
-  w.prompt = () => w.__promptAnswer || null;
   w.Element.prototype.scrollIntoView = () => {};
   w.addEventListener('unhandledrejection', (e) => problems.push(`[${step}] unhandled: ${e.reason?.stack || e.reason}`));
   w.eval(bundle);
@@ -80,14 +79,14 @@ const caseGtin = gtin(`1${unitGtin.slice(0, 12)}`);
 try {
   let w = await browser();
   step = 'sign-in';
-  await waitText(w, 'Demo accounts');
+  await waitText(w, 'This is a demo company');
   ok(byText(w, '.demo button', 'Admin'), 'sign-in page offers demo accounts');
   await signIn(w, 'admin@demo.stowline', 'wrong-password-1');
   await waitText(w, "don't match");
   ok(true, 'wrong password is refused with a message');
   await signIn(w, 'admin@demo.stowline', 'Stowline-admin-1');
   await waitText(w, 'Stock value');
-  ok(text(w).includes('Bayanihan Distribution Corp.'), 'dashboard shows company and stock value');
+  ok(text(w).includes('TYCJdev'), 'dashboard shows company and stock value');
   ok($$(w, '.chart rect').length === 28, 'flow chart has 14 days × 2 bars');
   ok($(w, '[data-badge=low]') && !$(w, '[data-badge=low]').hidden, 'low-stock count shows in the sidebar');
 
@@ -123,15 +122,15 @@ try {
   $(w, 'form').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
   await waitText(w, `Product ${SKU} created`);
   await waitText(w, 'Stock card');
-  if (!text(w).includes('CEB: 30 – 120')) console.log($(w,'dl.facts').textContent);
-  ok(text(w).includes('CEB: 30 – 120'), 'new product saved with packaging and warehouse min/max');
+  if (!text(w).includes('CMH: 30 – 120')) console.log($(w,'dl.facts').textContent);
+  ok(text(w).includes('CMH: 30 – 120'), 'new product saved with packaging and warehouse min/max');
   const pid = w.location.hash.split('/')[2];
 
   step = 'receive by scanning';
   await go(w, 'operations/new/receipt', 'Receive into');
   const whSel = field(w, 'Warehouse');
-  setVal(w, whSel, [...whSel.options].find((o) => o.textContent.startsWith('MNL')).value);
-  await waitFor(w, () => field(w, 'Receive into').selectedOptions[0]?.textContent.startsWith('MNL/RCV'), 'MNL receiving dock preselected');
+  setVal(w, whSel, [...whSel.options].find((o) => o.textContent.startsWith('CMH')).value);
+  await waitFor(w, () => field(w, 'Receive into').selectedOptions[0]?.textContent.startsWith('CMH/RCV'), 'CMH receiving dock preselected');
   setVal(w, field(w, 'Supplier'), 'Test Supplier Inc.');
   setVal(w, field(w, 'Reference'), 'DR-TEST-1');
   const scan = $(w, '.scanbar input');
@@ -150,20 +149,20 @@ try {
   await waitText(w, 'posted: 1 ledger line', 8000);
   await waitText(w, 'Lines (1)');
   ok(text(w).includes('72 pc') && text(w).includes('3 × Case of 24') && text(w).includes('LOT-A'), 'receipt posted: 72 pieces from 3 cases, lot LOT-A');
-  ok(text(w).includes('₱40.00'), 'cost per case converted to ₱40.00 per piece');
+  ok(text(w).includes('$40.00'), 'cost per case converted to $40.00 per piece');
   click(w, 'button', 'Print');
   ok(w.__printed, 'operation can be printed');
 
   step = 'move stock';
   await go(w, 'operations/new/transfer', 'From location');
   const from = field(w, 'From location'), to = field(w, 'To location');
-  setVal(w, from, [...from.options].find((o) => o.textContent.startsWith('MNL/RCV')).value);
-  setVal(w, to, [...to.options].find((o) => o.textContent.startsWith('MNL/A-01-01-1')).value);
+  setVal(w, from, [...from.options].find((o) => o.textContent.startsWith('CMH/RCV')).value);
+  setVal(w, to, [...to.options].find((o) => o.textContent.startsWith('CMH/A-01-01-1')).value);
   await pickProduct(w, $$(w, 'table.lines tbody tr')[0], SKU);
   await waitFor(w, () => $$(w, 'table.lines tbody tr')[0].querySelector('input[aria-label=Quantity]'), 'line with quantity');
   row = $$(w, 'table.lines tbody tr')[0];
   await waitFor(w, () => row.querySelector('td.num')?.textContent.includes('72'), 'available at RCV');
-  ok(true, 'transfer line shows 72 available at MNL/RCV');
+  ok(true, 'transfer line shows 72 available at CMH/RCV');
   setVal(w, row.querySelector('input[aria-label=Quantity]'), '100');
   click(w, 'button', 'Move stock');
   await waitText(w, 'Only 72 pc');
@@ -171,18 +170,18 @@ try {
   setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[aria-label=Quantity]'), '60');
   click(w, 'button', 'Move stock');
   await waitText(w, 'Lines (1)');
-  ok(text(w).includes('MNL/A-01-01-1'), 'put-away posted into bin MNL/A-01-01-1');
+  ok(text(w).includes('CMH/A-01-01-1'), 'put-away posted into bin CMH/A-01-01-1');
 
   step = 'goods issue';
   await go(w, 'operations/new/issue', 'Preview picks');
-  ok(field(w, 'Warehouse').selectedOptions[0].textContent.startsWith('MNL'), 'the last-used warehouse is remembered');
+  ok(field(w, 'Warehouse').selectedOptions[0].textContent.startsWith('CMH'), 'the last-used warehouse is remembered');
   setVal(w, field(w, 'Customer'), 'Test Store');
   await pickProduct(w, $$(w, 'table.lines tbody tr')[0], SKU);
   await waitFor(w, () => $$(w, 'table.lines tbody tr')[0].querySelector('input[aria-label=Quantity]'), 'issue line');
   setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[aria-label=Quantity]'), '65');
   click(w, 'button', 'Preview picks');
   await waitText(w, 'Pick list');
-  ok(text(w).includes('MNL/A-01-01-1') && text(w).includes('MNL/RCV'), 'pick preview splits 65 across the bin and the dock');
+  ok(text(w).includes('CMH/A-01-01-1') && text(w).includes('CMH/RCV'), 'pick preview splits 65 across the bin and the dock');
   click(w, 'button', 'Post goods issue');
   await waitText(w, 'Lines (2)');
   ok(text(w).includes('Customers'), 'goods issue posted to Customers in 2 picks');
@@ -190,7 +189,7 @@ try {
   step = 'count';
   await go(w, 'operations/new/adjustment', 'Reason');
   const locSel = field(w, 'Location');
-  setVal(w, locSel, [...locSel.options].find((o) => o.textContent.startsWith('MNL/RCV')).value);
+  setVal(w, locSel, [...locSel.options].find((o) => o.textContent.startsWith('CMH/RCV')).value);
   await pickProduct(w, $$(w, 'table.lines tbody tr')[0], SKU);
   await waitFor(w, () => $$(w, 'table.lines tbody tr')[0].querySelector('select option[value=new]'), 'lot options');
   row = $$(w, 'table.lines tbody tr')[0];
@@ -226,7 +225,7 @@ try {
 
   step = 'global scan';
   const top = $(w, '.top .scan input');
-  setVal(w, top, 'MNL-A-01-01-1');
+  setVal(w, top, 'CMH-A-01-01-1');
   key(w, top, 'Enter');
   await waitFor(w, () => w.location.hash.startsWith('#/stock?location_id='), 'jump to location');
   ok(true, 'scanning a bin barcode in the top bar opens its stock');
@@ -236,8 +235,8 @@ try {
   ok(true, 'scanning a GTIN opens the product');
 
   step = 'warehouses';
-  await go(w, 'warehouses', 'Manila Distribution Center');
-  click(w, 'table.t tbody tr td', 'MNL');
+  await go(w, 'warehouses', 'Columbus Distribution Center');
+  click(w, 'table.t tbody tr td', 'CMH');
   await waitText(w, 'Add bins in bulk');
   click(w, 'button', 'Add bins in bulk');
   await waitText(w, 'aisle-rack-level-bin');
@@ -297,17 +296,17 @@ try {
   await waitText(w, 'Stock value');
   step = 'dashboard work';
   await waitText(w, 'Waiting on someone');
-  ok(text(w).includes('purchase orders wait for approval') && text(w).includes('invoices are overdue'), 'dashboard lists work waiting: approvals and overdue invoices');
+  ok(text(w).includes('purchase order waits for approval') && text(w).includes('invoices are overdue'), 'dashboard lists work waiting: approvals and overdue invoices');
 
   step = 'settings';
   await go(w, 'settings', 'Trading name');
-  ok(field(w, 'Tax ID').value === '000-123-456-000' && field(w, 'Tax ID label').value === 'TIN', 'company settings show the TIN for the Philippines preset');
+  ok(field(w, 'Tax ID').value === '00-0000000' && field(w, 'Tax ID label').value === 'EIN', 'company settings show the EIN for the United States preset');
   setVal(w, field(w, 'Footer'), `Demo company. Walk-through ${run}.`);
   click(w, 'button', 'Save');
   await waitText(w, 'Settings saved');
-  await go(w, 'settings?tab=taxes', 'VAT 12%');
-  ok(text(w).includes('Zero-rated') && text(w).includes('VAT-exempt'), 'taxes tab lists VAT 12%, zero-rated and exempt');
-  await go(w, 'settings?tab=currencies', 'SGD');
+  await go(w, 'settings?tab=taxes', 'Ohio sales tax 7.5%');
+  ok(text(w).includes('Resale (exempt)'), 'taxes tab lists the sales tax and the resale exemption');
+  await go(w, 'settings?tab=currencies', 'EUR');
   ok(text(w).includes('USD') && text(w).includes('Base'), 'currencies tab lists the base and foreign currencies with rates');
   await go(w, 'settings?tab=numbering', 'Next looks like');
   ok(/INV-\d{4}-\d{5}/.test(text(w)), 'numbering tab shows the yearly invoice series');
@@ -316,22 +315,22 @@ try {
   await go(w, 'purchase-orders/new', 'New purchase order');
   const supSel = field(w, 'Supplier');
   setVal(w, supSel, [...supSel.options].find((o) => o.textContent.startsWith('Northbuild')).value);
-  setVal(w, field(w, 'Deliver to'), [...field(w, 'Deliver to').options].find((o) => o.textContent.startsWith('MNL')).value);
+  setVal(w, field(w, 'Deliver to'), [...field(w, 'Deliver to').options].find((o) => o.textContent.startsWith('CMH')).value);
   setVal(w, field(w, 'Supplier reference'), `Q-${run}`);
   await pickProduct(w, $$(w, 'table.lines tbody tr')[0], SKU);
   await waitFor(w, () => $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=qty]'), 'PO line');
   setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=qty]'), '48');
   setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=unit_price]'), '42');
-  await waitFor(w, () => /2,016\.00/.test(text(w)) && /216\.00/.test(text(w)), 'live total with VAT');
-  ok(true, 'PO editor shows the live total, VAT-inclusive: ₱2,016.00 with ₱216.00 VAT');
+  await waitFor(w, () => /2,016\.00/.test(text(w)), 'live total');
+  ok(true, 'PO editor shows the live total: $2,016.00');
   $(w, 'form').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
   await waitText(w, 'Approve and confirm');
   const poId = w.location.hash.split('/')[2];
   click(w, 'button', 'Approve and confirm');
   await waitText(w, 'Mark as sent');
   click(w, 'button', 'Mark as sent');
-  await waitText(w, 'Receive goods');
-  ok(text(w).includes('Sent'), 'PO approved and marked as sent');
+  await waitFor(w, () => byText(w, '.page-head .badge', 'Sent'), 'sent badge');
+  ok(true, 'PO approved and marked as sent');
   const pdf = await w.fetch(BASE + `/api/documents/purchase-order/${poId}.pdf`);
   ok(pdf.headers.get('content-type') === 'application/pdf' && (await pdf.arrayBuffer()).byteLength > 5000, 'PO PDF downloads');
   click(w, 'button', 'Receive goods');
@@ -344,8 +343,10 @@ try {
   ok(text(w).includes('30 / 48'), 'part receipt against the PO: 30 of 48 received');
 
   step = 'supplier bill';
-  w.__promptAnswer = `NB-${run}`;
   click(w, 'button', 'Enter supplier bill');
+  await waitFor(w, () => $(w, '.modal'), 'bill number dialog');
+  setVal(w, field(w, "Supplier's invoice number", $(w, '.modal')), `NB-${run}`);
+  click(w, '.modal .ft button', 'Create draft bill');
   await waitText(w, 'Draft bill');
   click(w, 'button', 'Post bill');
   await waitText(w, 'Quantities and prices agree');
@@ -359,13 +360,13 @@ try {
   step = 'sales order';
   await go(w, 'sales-orders/new', 'New sales order');
   const cSel = field(w, 'Customer');
-  setVal(w, cSel, [...cSel.options].find((o) => o.textContent.startsWith('Metro Fresh')).value);
-  setVal(w, field(w, 'Ship from'), [...field(w, 'Ship from').options].find((o) => o.textContent.startsWith('MNL')).value);
+  setVal(w, cSel, [...cSel.options].find((o) => o.textContent.startsWith('Freshway')).value);
+  setVal(w, field(w, 'Ship from'), [...field(w, 'Ship from').options].find((o) => o.textContent.startsWith('CMH')).value);
   await pickProduct(w, $$(w, 'table.lines tbody tr')[0], SKU);
   await waitFor(w, () => $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=qty]'), 'SO line');
   setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=qty]'), '20');
   setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=unit_price]'), '75');
-  ok(field(w, 'Ship to').value.includes('Mandaluyong'), 'picking the customer fills the ship-to address');
+  ok(field(w, 'Ship to').value.includes('Columbus'), 'picking the customer fills the ship-to address');
   $(w, 'form').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
   await waitText(w, 'Confirm order');
   click(w, 'button', 'Confirm order');
@@ -396,7 +397,7 @@ try {
   await waitFor(w, () => $(w, '.modal'), 'confirm post');
   click(w, '.modal .ft button', 'Post');
   await waitFor(w, () => /INV-\d{4}-\d{5}/.test($(w, 'h1')?.textContent || ''), 'invoice number');
-  ok(text(w).includes('1,500.00'), 'invoice posted with a gap-free number, total ₱1,500.00 (VAT included)');
+  ok(text(w).includes('1,500.00'), 'invoice posted with a gap-free number, total $1,500.00');
   const invId = w.location.hash.split('/')[2];
   const ipdf = await w.fetch(BASE + `/api/documents/invoice/${invId}.pdf`);
   ok(ipdf.headers.get('content-type') === 'application/pdf', 'invoice PDF downloads');
@@ -412,10 +413,10 @@ try {
   await waitFor(w, () => $(w, '.modal'), 'confirm post');
   click(w, '.modal .ft button', 'Post');
   await waitFor(w, () => /CN-\d{4}-\d{5}/.test($(w, 'h1')?.textContent || ''), 'credit note number');
-  ok(text(w).includes('150.00'), 'partial credit note for 2 pieces posted (₱150.00)');
+  ok(text(w).includes('150.00'), 'partial credit note for 2 pieces posted ($150.00)');
   await go(w, `invoices/${invId}`, 'Still to pay');
   await waitFor(w, () => text(w).includes('1,350.00'), 'open after credit');
-  ok(true, 'posting the credit note sets it against the invoice: ₱1,350.00 left to pay');
+  ok(true, 'posting the credit note sets it against the invoice: $1,350.00 left to pay');
   click(w, 'button', 'Record payment');
   await waitFor(w, () => $(w, '.modal'), 'payment dialog');
   click(w, '.modal .ft button', 'Record payment');
@@ -424,9 +425,9 @@ try {
 
   step = 'aging and reports';
   await go(w, 'aging', 'Receivables aging');
-  ok(text(w).includes('Kalayaan Construction') && text(w).includes('Over 90'), 'receivables aging shows customers by days past due');
+  ok(text(w).includes('Ridgeline Construction') && text(w).includes('Over 90'), 'receivables aging shows customers by days past due');
   await go(w, 'reports?r=sales', 'Invoiced, net of credit notes');
-  await waitFor(w, () => text(w).includes('Metro Fresh'), 'sales report rows');
+  await waitFor(w, () => text(w).includes('Freshway'), 'sales report rows');
   ok(true, 'sales report groups invoiced sales by customer');
   await go(w, 'reports?r=abc', 'ABC analysis');
   await waitFor(w, () => text(w).includes('Class A'), 'abc summary');
@@ -451,9 +452,9 @@ try {
   click(w, 'button', 'Update status');
   await waitFor(w, () => $(w, '.modal'), 'status dialog');
   setVal(w, field(w, 'New status', $(w, '.modal')), 'delivered');
-  setVal(w, field(w, 'Received by', $(w, '.modal')), 'J. dela Cruz');
+  setVal(w, field(w, 'Received by', $(w, '.modal')), 'J. Doe');
   click(w, '.modal .ft button', 'Save');
-  await waitText(w, 'received by J. dela Cruz');
+  await waitText(w, 'received by J. Doe');
   ok(true, 'ready shipment shipped, then delivered with proof of delivery');
 
   step = 'returns and counts';
@@ -467,6 +468,57 @@ try {
   const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
   const asCounter = await (await fetch(BASE + `/api/counts/${w.location.hash.split('/')[2]}`, { headers: { cookie } })).json();
   ok(asCounter.lines.length && !('expected_qty' in asCounter.lines[0]), 'warehouse staff get the blind count without expected quantities');
+
+  step = 'undoing things';
+  const confirmIn = async (label) => { await waitFor(w, () => $(w, '.modal'), `${label} dialog`); click(w, '.modal .ft button', label); await waitFor(w, () => !$$(w, '.modal .ft button').some((b) => b.textContent === label), 'dialog closed'); };
+  await go(w, 'sales-orders/new', 'New sales order');
+  setVal(w, field(w, 'Customer'), [...field(w, 'Customer').options].find((o) => o.textContent.startsWith('Golden Acre')).value);
+  setVal(w, field(w, 'Ship from'), [...field(w, 'Ship from').options].find((o) => o.textContent.startsWith('CMH')).value);
+  await pickProduct(w, $$(w, 'table.lines tbody tr')[0], 'HH-TIS-12');
+  await waitFor(w, () => $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=qty]'), 'line');
+  setVal(w, $$(w, 'table.lines tbody tr')[0].querySelector('input[data-k=qty]'), '7');
+  $(w, 'form').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
+  await waitText(w, 'Confirm order'); click(w, 'button', 'Confirm order');
+  await waitText(w, 'Pick everything'); click(w, 'button', 'Pick everything');
+  await waitText(w, 'Undo picking'); click(w, 'button', 'Undo picking'); await confirmIn('Undo picking');
+  await waitText(w, 'carry these back');
+  ok(/7 pc HH-TIS-12 to CMH\//.test(text(w)), 'undoing a pick puts the goods back and says which bin to carry them to');
+  click(w, '.modal .ft button', 'Done');
+  await waitText(w, 'Pick everything'); click(w, 'button', 'Pick everything');
+  await waitText(w, 'Undo picking'); click(w, 'button', 'Cancel order'); await confirmIn('Cancel order');
+  await waitText(w, 'carry these back'); click(w, '.modal .ft button', 'Done');
+  await waitFor(w, () => byText(w, '.page-head .badge', 'Cancelled'), 'cancelled order');
+  ok(true, 'a picked order can be cancelled');
+
+  await go(w, 'payments', 'Left to use');
+  await waitFor(w, () => byText(w, 'table.t button', 'Void'), 'payments');
+  const payRow = () => $$(w, 'table.t tbody tr').find((x) => x.textContent.includes('Check 004512'));
+  payRow().querySelector('button').click();
+  await waitFor(w, () => $(w, '.modal'), 'void dialog');
+  setVal(w, field(w, 'Reason', $(w, '.modal')), 'Check bounced');
+  click(w, '.modal .ft button', 'Void payment');
+  await waitFor(w, () => payRow()?.textContent.includes('Voided'), 'voided payment');
+  await go(w, 'invoices/1', 'Still to pay');
+  await waitFor(w, () => !text(w).includes('Part paid'), 'invoice open again');
+  ok(true, 'voiding a payment opens its invoice again');
+
+  await go(w, 'returns/new', 'New return');
+  await waitFor(w, () => field(w, 'Customer / supplier').options.length > 2, 'partners');
+  setVal(w, $(w, '#content .picker input'), 'HH-DSH');
+  await waitFor(w, () => $(w, '.picker .menu:not([hidden]) div.on'), 'product menu');
+  key(w, $(w, '#content .picker input'), 'Enter');
+  await waitFor(w, () => $(w, 'table.lines tbody input[type=number]'), 'return line');
+  click(w, 'button', 'Create return');
+  await waitText(w, 'Book goods in'); click(w, 'button', 'Cancel return'); await confirmIn('Cancel return');
+  await waitFor(w, () => byText(w, '.page-head .badge', 'Cancelled'), 'cancelled return');
+  ok(true, 'a return that was not processed can be cancelled');
+
+  step = 'prices hidden from the warehouse';
+  const ww = await browser();
+  await signIn(ww, 'warehouse@demo.stowline', 'Stowline-warehouse-1');
+  await waitText(ww, 'Units on hand');
+  await go(ww, `purchase-orders/${poId}`, 'Part received');
+  ok(!text(ww).includes('Unit price') && !text(ww).includes('Subtotal') && !$$(ww, 'a').some((a) => a.textContent.trim() === 'PDF'), 'warehouse staff see what to receive, not what it costs');
 
   step = 'integrations';
   await go(w, 'integrations', 'API keys');

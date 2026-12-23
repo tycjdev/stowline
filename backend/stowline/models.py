@@ -106,7 +106,7 @@ class AppSettings(Base):
     prices_include_tax: Mapped[bool] = mapped_column(Boolean, default=False)
     locale: Mapped[str] = mapped_column(String(10), default="en-US")  # number format
     date_format: Mapped[str] = mapped_column(String(12), default="YYYY-MM-DD")
-    brand_color: Mapped[str] = mapped_column(String(7), default="#0b6e8a")
+    brand_color: Mapped[str] = mapped_column(String(7), default="#2f5bea")
     logo_data: Mapped[str | None] = mapped_column(Text)  # data: URL of a small PNG or JPEG
     doc_footer: Mapped[str] = mapped_column(Text, default="")
     payment_terms_days: Mapped[int] = mapped_column(Integer, default=30)

@@ -1,24 +1,24 @@
 import { get, patch, post } from '../api.js';
-import { can, forget, go } from '../state.js';
+import { app, can, forget, go } from '../state.js';
 import { alertBox, busy, card, clear, field, h, int, modal, pageHead, qty, select, table, toast } from '../ui.js';
 
 const ROLES = { receiving: 'Receiving', storage: 'Storage', picking: 'Picking', packing: 'Packing', shipping: 'Shipping', quarantine: 'Quarantine / hold' };
 
 function warehouseForm(w, onSaved) {
-  const v = w || { country: 'PH' };
+  const v = w || { country: app.settings.country || 'US' };
   const f = {
-    code: h('input', { value: v.code || '', class: 'mono', maxlength: 10, placeholder: 'MNL' }),
+    code: h('input', { value: v.code || '', class: 'mono', maxlength: 10, placeholder: 'MAIN' }),
     name: h('input', { value: v.name || '' }),
     address: h('input', { value: v.address || '' }),
     city: h('input', { value: v.city || '' }),
-    country: h('input', { value: v.country || 'PH', maxlength: 2 }),
+    country: h('input', { value: v.country || '', maxlength: 2 }),
     gln: h('input', { value: v.gln || '', class: 'mono', maxlength: 13, placeholder: '13-digit GS1 GLN (optional)' }),
   };
   const err = alertBox('bad'); err.hidden = true;
   const ok = h('button', { class: 'primary' }, w ? 'Save' : 'Create warehouse');
   const m = modal(w ? `Edit ${w.code}` : 'New warehouse', h('div', { class: 'stack' }, err,
     !w ? h('p', { class: 'muted small', style: { margin: 0 } }, 'A new warehouse starts with receiving, storage, packing, shipping and quarantine locations. Add bins afterwards.') : null,
-    h('div', { class: 'form-grid' }, field('Code', f.code, 'short, e.g. MNL'), field('Name', f.name), h('div', { class: 'wide' }, field('Address', f.address)),
+    h('div', { class: 'form-grid' }, field('Code', f.code, 'short, like MAIN'), field('Name', f.name), h('div', { class: 'wide' }, field('Address', f.address)),
       field('City', f.city), field('Country', f.country), field('GLN', f.gln))), { actions: [ok] });
   ok.addEventListener('click', () => busy(ok, async () => {
     const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));

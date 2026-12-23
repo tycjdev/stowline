@@ -7,6 +7,7 @@ export function setSession(s) {
   app.user = s.user || null;
   app.settings = s.settings || app.settings;
   app.csrf = s.csrf || null;
+  if (s.demo !== undefined) app.demo = s.demo;
   cache.clear();
 }
 
@@ -60,3 +61,6 @@ export function priceLine(l, tax, includeTax, decimals = 2) {
   const t = round(sub * rate);
   return { subtotal: sub, tax: t, total: round(sub + t) };
 }
+
+export const PAY_METHODS = ['bank', 'cash', 'card', 'cheque', 'e-wallet', 'other'];
+export const payMethod = (m) => ({ bank: 'Bank transfer', cash: 'Cash', card: 'Card', cheque: app.settings?.country === 'US' ? 'Check' : 'Cheque', 'e-wallet': 'E-wallet', other: 'Other' }[m] || m || '—');

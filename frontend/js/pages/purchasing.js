@@ -1,6 +1,6 @@
 import { del, get, post } from '../api.js';
-import { can, go } from '../state.js';
-import { alertBox, busy, card, clear, confirmBox, date, dateTime, field, h, modal, money, pageHead, qty, statusBadge, table, todayISO, toast } from '../ui.js';
+import { can, go, payMethod, PAY_METHODS } from '../state.js';
+import { alertBox, askText, busy, card, clear, confirmBox, date, dateTime, factsWide, field, h, modal, money, pageHead, qty, statusBadge, table, todayISO, toast } from '../ui.js';
 import { KINDS, actionButton, moneyLines, pdfButton, totalsBox } from './docs.js';
 
 const PO_STATUS = Object.fromEntries(KINDS.po.statuses);
@@ -14,14 +14,14 @@ export async function poDetail({ id }, content) {
     poDetail({ id }, content);
   }, cls);
   const edit = can('purchase.edit'), approve = can('purchase.approve');
-  const btns = [pdfButton(`/api/documents/purchase-order/${po.id}.pdf`, 'PDF')];
+  const btns = po.prices_hidden ? [] : [pdfButton(`/api/documents/purchase-order/${po.id}.pdf`, 'PDF')];
   if (po.status === 'draft' && edit) btns.push(h('a', { class: 'btn', href: `#/purchase-orders/${po.id}/edit` }, 'Edit'), act('submit', po.needs_approval && !approve ? 'Send for approval' : 'Approve and confirm', 'primary'));
   if (po.status === 'to_approve' && approve) btns.push(act('reject', 'Send back'), act('approve', 'Approve', 'primary'));
   if (['approved', 'sent', 'partial'].includes(po.status) && edit) btns.push(act('send', po.sent_at ? 'Mark sent again' : 'Mark as sent'));
   if (['approved', 'sent', 'partial'].includes(po.status) && can('stock.receive')) btns.push(h('button', { class: 'primary', onclick: () => receive(po) }, 'Receive goods'));
   if (['partial', 'received'].includes(po.status) && can('bill.edit') && po.lines.some((l) => l.qty_received > l.qty_billed)) {
     btns.push(actionButton('Enter supplier bill', async () => {
-      const no = window.prompt("The supplier's invoice number:");
+      const no = await askText('Enter supplier bill', "Supplier's invoice number", { okLabel: 'Create draft bill', text: 'The bill starts with what was received and not billed yet.' });
       if (!no) return;
       const b = await post('/bills', { purchase_order_id: po.id, supplier_invoice_no: no });
       go(`bills/${b.id}`);
@@ -47,11 +47,11 @@ export async function poDetail({ id }, content) {
     pageHead(po.number, h('span', statusBadge(po.status, PO_STATUS[po.status]), ' ', po.supplier), ...btns),
     h('div', { class: 'stack' },
       po.status === 'to_approve' ? alertBox('warn', `This order is over the approval limit and waits for an admin${approve ? '' : ' to approve it'}.`) : null,
-      h('div', { class: 'grid split' }, card('Lines', h('div', { class: 'stack' }, lines, totalsBox(po))), card('Details', facts)),
+      card('Lines', h('div', { class: 'stack' }, lines, totalsBox(po))), card('Details', factsWide(facts)),
       h('div', { class: 'grid k2' },
         card('Receipts', table([{ label: 'Receipt', render: (r) => h('a', { class: 'mono', href: `#/operations/${r.id}` }, r.number) },
           { label: 'Reference', render: (r) => r.reference || '—' }, { label: 'When', render: (r) => dateTime(r.done_at) }], po.receipts, { empty: 'Nothing received yet.' })),
-        card('Supplier bills', table([{ label: 'Bill', render: (b) => h('a', { class: 'mono', href: `#/bills/${b.id}` }, b.number || b.supplier_invoice_no) },
+        po.prices_hidden ? null : card('Supplier bills', table([{ label: 'Bill', render: (b) => h('a', { class: 'mono', href: `#/bills/${b.id}` }, b.number || b.supplier_invoice_no) },
           { label: 'Status', render: (b) => [statusBadge(b.status), ' ', b.status !== 'draft' ? statusBadge(b.match_status, b.match_status === 'matched' ? 'Matched' : 'Differences') : null] },
           { label: 'Total', num: true, render: (b) => money(b.total, null, po.currency) }], po.bills, { empty: 'No bills yet.' })))));
 }
@@ -117,14 +117,14 @@ export async function billDetail({ id }, content) {
     ], b.match))) : null;
   clear(content, h('div', { class: 'crumbs' }, h('a', { href: '#/bills' }, 'Supplier bills'), ' / ', b.number || b.supplier_invoice_no),
     pageHead(b.number || `Draft bill ${b.supplier_invoice_no}`, h('span', statusBadge(b.status), ' ', b.on_hold ? statusBadge('variance', 'On hold') : null, ' ', b.supplier), ...btns),
-    h('div', { class: 'stack' }, h('div', { class: 'grid split' }, card('Lines', h('div', { class: 'stack' }, moneyLines(b), totalsBox(b))), card('Details', facts)), match));
+    h('div', { class: 'stack' }, card('Lines', h('div', { class: 'stack' }, moneyLines(b), totalsBox(b))), card('Details', factsWide(facts)), match));
 }
 
 export function payDialog(direction, doc, after) {
   const amount = h('input', { type: 'number', min: 0, step: 'any', value: doc.open });
   const dt = h('input', { type: 'date', value: todayISO() });
-  const method = h('select', ['bank', 'cash', 'card', 'cheque', 'e-wallet', 'other'].map((x) => h('option', { value: x }, x[0].toUpperCase() + x.slice(1))));
-  const ref = h('input', { placeholder: 'Bank reference, cheque number…' });
+  const method = h('select', PAY_METHODS.map((x) => h('option', { value: x }, payMethod(x))));
+  const ref = h('input', { placeholder: 'Bank reference, check number…' });
   const err = alertBox('bad'); err.hidden = true;
   const ok = h('button', { class: 'primary' }, 'Record payment');
   const m = modal(`${direction === 'in' ? 'Payment from' : 'Payment to'} ${doc.customer || doc.supplier}`, h('div', { class: 'stack' }, err,

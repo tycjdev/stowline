@@ -20,7 +20,7 @@ LINE = (215, 221, 227)
 
 
 def _rgb(hexcolor: str) -> tuple[int, int, int]:
-    h = (hexcolor or "#0b6e8a").lstrip("#")
+    h = (hexcolor or "#2f5bea").lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 

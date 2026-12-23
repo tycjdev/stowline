@@ -152,8 +152,8 @@ export function toast(msg, bad = false) {
   setTimeout(() => t.remove(), bad ? 7000 : 3500);
 }
 
-export function modal(title, body, { wide = false, actions = [] } = {}) {
-  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); };
+export function modal(title, body, { wide = false, actions = [], onClose = null } = {}) {
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const ft = h('div', { class: 'ft' });
   const back = h('div', { class: 'modal-back', onmousedown: (e) => { if (e.target === back) close(); } },
@@ -171,13 +171,25 @@ export function modal(title, body, { wide = false, actions = [] } = {}) {
 export function confirmBox(title, text, okLabel = 'Confirm', danger = false) {
   return new Promise((resolve) => {
     let m;
-    const ok = h('button', { class: danger ? 'danger' : 'primary', onclick: () => { m.close(); resolve(true); } }, okLabel);
-    const cancel = h('button', { onclick: () => { m.close(); resolve(false); } }, 'Cancel');
-    m = modal(title, h('p', text), { actions: [cancel, ok] });
+    const ok = h('button', { class: danger ? 'danger' : 'primary', onclick: () => { resolve(true); m.close(); } }, okLabel);
+    const cancel = h('button', { onclick: () => m.close() }, 'Cancel');
+    m = modal(title, h('p', { style: { margin: 0 } }, text), { actions: [cancel, ok], onClose: () => resolve(false) });
   });
 }
 
 export function alertBox(kind, ...kids) { return h('div', { class: `alert ${kind}` }, ...kids); }
+
+// Asks for one line of text. Resolves to the text, or null when cancelled.
+export function askText(title, label, { okLabel = 'Continue', text = '', placeholder = '', required = true } = {}) {
+  return new Promise((resolve) => {
+    let m;
+    const input = h('input', { placeholder });
+    const send = () => { if (required && !input.value.trim()) { input.focus(); return; } resolve(input.value.trim()); m.close(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    m = modal(title, h('div', { class: 'stack' }, text ? h('p', { style: { margin: 0 } }, text) : null, field(label, input)),
+      { actions: [h('button', { onclick: () => m.close() }, 'Cancel'), h('button', { class: 'primary', onclick: send }, okLabel)], onClose: () => resolve(null) });
+  });
+}
 
 // Runs an async action with the button disabled; shows the error as a toast or in `errorEl`.
 export async function busy(btn, fn, errorEl) {
@@ -230,6 +242,40 @@ export function table(columns, rows, { onRow, empty = 'Nothing here yet.', rowCl
   return h('div', { class: 'table-wrap' }, h('table', { class: 't' }, thead, tbody));
 }
 
+// On phones each table row becomes a card, and every value needs its column name next to it.
+function labelRow(tr, names) {
+  let at = 0;
+  [...tr.children].forEach((td, i) => {
+    const name = td.colSpan > 1 ? '' : names[at];
+    at += td.colSpan;
+    if (name) td.dataset.label = name; else delete td.dataset.label;
+    td.classList.toggle('none', !td.children.length && ['', '—'].includes(td.textContent.trim()));
+    td.classList.toggle('span', i > 0 && (td.colSpan > 1 || name === 'Product' || name === ''));
+    if (td.querySelector('textarea, .picker') && i) td.classList.add('stackcell');
+  });
+}
+export function watchTables(rootEl) {
+  const seen = (el) => {
+    const t = el.closest?.('table.t');
+    for (const tb of t ? [t] : el.querySelectorAll?.('table.t') || []) {
+      const names = [...tb.querySelectorAll(':scope > thead th')].map((x) => x.textContent);
+      for (const tr of tb.querySelectorAll(':scope > tbody > tr')) labelRow(tr, names);
+    }
+  };
+  new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) seen(n); })
+    .observe(rootEl, { childList: true, subtree: true });
+}
+
+export const plural = (n, one, many = `${one}s`) => `${int(n)} ${Number(n) === 1 ? one : many}`;
+
+// Facts laid out across the page: pairs of name and value side by side.
+export function factsWide(dl) {
+  const kids = [...dl.children];
+  const out = h('dl', { class: 'facts wide' });
+  for (let i = 0; i < kids.length; i += 2) if (kids[i + 1]?.textContent.trim() !== '—') out.append(h('div', kids[i], kids[i + 1]));
+  return out;
+}
+
 export function pager(data, onPage) {
   const pages = Math.max(1, Math.ceil(data.total / data.per_page));
   const from = data.total ? (data.page - 1) * data.per_page + 1 : 0;
@@ -255,19 +301,45 @@ export function debounce(fn, ms = 250) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
+const icon = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+
 export const ICONS = {
-  scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>',
-  dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
-  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>',
-  stack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>',
-  wh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8M7 17h10"/></svg>',
-  ops: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
-  ledger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2-2-1.4V4a1 1 0 0 1 1-1z"/><path d="M9 8h7M9 12h7"/></svg>',
-  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>',
-  users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.8.7 3 2.6 3.5 5.4"/></svg>',
-  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
-  audit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>',
-  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>',
-  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-  logo: '<svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b6e8a"/><path d="M7 21.5V12l9-4.5 9 4.5v9.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/><path d="M11.5 21.5v-5h9v5" fill="none" stroke="#9fe0f0" stroke-width="2.2" stroke-linejoin="round"/><path d="M5 24.5h22" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  menu: icon('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  scan: icon('<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10.3 8v8M13.7 8v8M17 8v8"/>'),
+  plus: icon('<path d="M12 5v14M5 12h14"/>'),
+  down: icon('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/>'),
+  dash: icon('<rect x="3" y="3" width="7.5" height="9" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="5" rx="1.5"/><rect x="13.5" y="12" width="7.5" height="9" rx="1.5"/><rect x="3" y="16" width="7.5" height="5" rx="1.5"/>'),
+  cart: icon('<path d="M3 4h2.2l2.3 11h10.2L20 7.5H6"/><circle cx="8.8" cy="19" r="1.4"/><circle cx="16.4" cy="19" r="1.4"/>'),
+  truck: icon('<path d="M2.5 6h11v10h-11zM13.5 9.5h4l3.5 3.5v3h-7.5"/><circle cx="7" cy="17.5" r="1.9"/><circle cx="17" cy="17.5" r="1.9"/>'),
+  invoice: icon('<path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5M9.5 12.5h6M9.5 16h6"/>'),
+  undo: icon('<path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11H8"/>'),
+  users: icon('<circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.7-3.5 3.2-5.4 6.2-5.4s5.5 1.9 6.2 5.4M16 4.8a3.4 3.4 0 0 1 0 6.5M18 15c1.7.8 2.8 2.5 3.2 5"/>'),
+  clipboard: icon('<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M8.8 11h6.4M8.8 15h4"/>'),
+  bill: icon('<path d="M5.5 3h13v18l-2.6-1.8-2.6 1.8-2.6-1.8L8.1 21l-2.6-1.8z"/><path d="M9 8h6M9 12h6"/>'),
+  factory: icon('<path d="M3 21V10l5.5 3.5V10l5.5 3.5V4h4.5L21 21z"/><path d="M8 17.5h1M13 17.5h1"/>'),
+  stack: icon('<path d="m12 3 9 4.8-9 4.8-9-4.8z"/><path d="m3 12.2 9 4.8 9-4.8M3 16.6l9 4.4 9-4.4"/>'),
+  route: icon('<circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="5.5" r="2.5"/><path d="M8 18.5h7.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-6H16"/>'),
+  inbox: icon('<path d="M12 3v9M8.5 8.5 12 12l3.5-3.5"/><path d="M5.5 9H4v11h16V9h-1.500M4 15h4.500l1.500 2.500h4l1.500-2.500H20"/>'),
+  move: icon('<path d="M4 8h15M15.500 4.500 19 8l-3.500 3.500M20 16H5M8.500 12.500 5 16l3.500 3.500"/>'),
+  transit: icon('<rect x="2.500" y="8.500" width="5" height="7" rx="1"/><rect x="16.500" y="8.500" width="5" height="7" rx="1"/><path d="M10 12h.01M12 12h.01M14 12h.01"/>'),
+  count: icon('<path d="M5 5v14M9 5v14M13 5v14M17 5v14M2.500 16 20.500 8"/>'),
+  sliders: icon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  list: icon('<path d="M8.500 6H20M8.500 12H20M8.500 18H20M4 6h.01M4 12h.01M4 18h.01"/>'),
+  alert: icon('<path d="M12 4 2.800 20h18.400z"/><path d="M12 10v4.500M12 17.200v.1"/>'),
+  calendar: icon('<rect x="3.500" y="5" width="17" height="15.500" rx="2"/><path d="M3.500 10h17M8 3v4M16 3v4"/>'),
+  book: icon('<path d="M5 4.500A1.500 1.500 0 0 1 6.500 3H19v15H6.500A1.500 1.500 0 0 0 5 19.500 1.500 1.500 0 0 0 6.500 21H19v-3"/><path d="M5 19.500v-15M9 7.500h6"/>'),
+  card: icon('<rect x="2.500" y="5" width="19" height="14" rx="2"/><path d="M2.500 10h19M6 15h4"/>'),
+  clock: icon('<circle cx="12" cy="12" r="8.800"/><path d="M12 7v5l3.300 2"/>'),
+  coins: icon('<ellipse cx="9" cy="6.500" rx="5.500" ry="2.800"/><path d="M3.500 6.500v5c0 1.500 2.500 2.800 5.500 2.800M3.500 11.500v5c0 1.500 2.500 2.800 5.500 2.800M14.500 6.500V9"/><ellipse cx="15.500" cy="12.500" rx="5" ry="2.600"/><path d="M10.500 12.500V18c0 1.500 2.200 2.600 5 2.600s5-1.100 5-2.600v-5.500"/>'),
+  chart: icon('<path d="M4 4v16h16"/><path d="M8.500 16v-4M12.500 16V8M16.500 16v-6"/>'),
+  box: icon('<path d="M20.500 8 12 3.200 3.500 8v8.200L12 21l8.500-4.800z"/><path d="m3.500 8 8.500 4.800L20.500 8M12 12.800V21M7.800 5.600l8.500 4.800"/>'),
+  tag: icon('<path d="M3.500 4.500v7L12.500 20.500l8-8-9-9h-7z"/><path d="M8 8h.01"/>'),
+  wh: icon('<path d="M3 21V9.500L12 4l9 5.500V21"/><path d="M7 21v-8.500h10V21M7 16.800h10"/>'),
+  people: icon('<circle cx="12" cy="8" r="3.800"/><path d="M4.500 20.500c.9-4 3.900-6 7.500-6s6.600 2 7.500 6"/>'),
+  gear: icon('<circle cx="12" cy="12" r="3.200"/><path d="M12 2.800v3M12 18.200v3M2.800 12h3M18.200 12h3M5.500 5.500l2.100 2.100M16.400 16.400l2.100 2.100M5.500 18.500l2.100-2.100M16.400 7.600l2.100-2.100"/>'),
+  upload: icon('<path d="M12 16V5M7.500 9.500 12 5l4.500 4.500M5 20h14"/>'),
+  plug: icon('<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>'),
+  audit: icon('<path d="M12 3 4.500 6v5.500c0 4.600 3.200 8.200 7.500 9.500 4.300-1.300 7.500-4.900 7.500-9.500V6z"/><path d="m8.800 12 2.300 2.300 4.300-4.500"/>'),
+  // The S is a rack seen from the front, with a parcel stowed on each shelf.
+  logo: '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#16213c"/><path d="M23.5 7H8.5v9h15v9h-15" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="14.6" y="9.6" width="5.6" height="5" rx=".9" fill="#f2b544"/><rect x="11.8" y="18.6" width="5.6" height="5" rx=".9" fill="#6f93ff"/></svg>',
 };

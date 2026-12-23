@@ -1,9 +1,10 @@
 import { get } from '../api.js';
 import { app, can, go } from '../state.js';
-import { card, clear, dateTime, getLocale, h, int, kindBadge, money, pageHead, qty, table } from '../ui.js';
+import { card, clear, dateTime, getLocale, h, int, kindBadge, money, pageHead, plural, qty, table } from '../ui.js';
 
 function flowChart(flow) {
-  const W = 640, H = 190, pad = 24, bw = (W - pad * 2) / flow.length;
+  const small = window.innerWidth < 860;
+  const W = small ? 340 : 680, H = small ? 170 : 220, pad = small ? 18 : 24, bw = (W - pad * 2) / flow.length;
   const max = Math.max(1, ...flow.map((d) => Math.max(d.in, d.out)));
   const ns = 'http://www.w3.org/2000/svg';
   const s = document.createElementNS(ns, 'svg');
@@ -20,7 +21,7 @@ function flowChart(flow) {
   };
   for (let i = 0; i <= 2; i++) {
     const y = pad + ((H - pad * 2) * i) / 2;
-    el('line', { x1: pad, x2: W - pad, y1: y, y2: y, stroke: '#eef1f4' });
+    el('line', { x1: pad, x2: W - pad, y1: y, y2: y, stroke: '#edf0f5' });
   }
   flow.forEach((d, i) => {
     const x = pad + i * bw;
@@ -29,7 +30,7 @@ function flowChart(flow) {
     const r2 = el('rect', { x: x + bw * 0.52, y: H - pad - hOut, width: bw * 0.34, height: hOut, class: 'out', rx: 2 });
     const t = `${d.day}: ${int(Math.round(d.in))} in, ${int(Math.round(d.out))} out`;
     for (const r of [r1, r2]) { const ti = document.createElementNS(ns, 'title'); ti.textContent = t; r.append(ti); }
-    if (i % 2 === 0) el('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle' }, new Date(d.day + 'T00:00:00').toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' }));
+    if (i % (small ? 4 : 2) === 0) el('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle' }, new Date(d.day + 'T00:00:00').toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' }));
   });
   el('text', { x: pad, y: 14 }, `${int(Math.round(max))} units`);
   return s;
@@ -46,23 +47,23 @@ export async function show(_p, content) {
       : kpi('Units on hand', int(d.units), `across ${d.warehouses} warehouses`, 'stock'),
     kpi('Active products', int(d.products), `${d.moves_7d} stock moves in the last 7 days`, 'products'),
     kpi('Low stock', int(d.low_stock), d.out_of_stock ? `${d.out_of_stock} out of stock` : 'none out of stock', 'low-stock', d.low_stock ? (d.out_of_stock ? 'bad' : 'warn') : ''),
-    kpi('Lots expiring', int(d.expiring_lots), d.expired_lots ? `${d.expired_lots} lots already expired` : `within ${d.expiry_warning_days} days`,
+    kpi('Lots expiring', int(d.expiring_lots), d.expired_lots ? `${plural(d.expired_lots, 'lot')} already expired` : `within ${d.expiry_warning_days} days`,
       `lots?expiring=${d.expiry_warning_days}`, d.expired_lots ? 'bad' : d.expiring_lots ? 'warn' : ''));
 
   const w = d.work || {};
   const todo = [
-    [w.po_to_approve, 'purchase orders wait for approval', 'purchase-orders?status=to_approve', 'warn'],
-    [w.draft_orders, 'sales orders are drafts', 'sales-orders?status=draft', ''],
-    [w.to_pick, 'sales orders to pick', 'sales-orders?status=confirmed', 'info'],
-    [w.to_ship, 'shipments packed and ready to go', 'shipments?status=ready', 'info'],
-    [w.po_late, 'purchase orders are past their expected date', 'purchase-orders?status=open', 'warn'],
-    [w.overdue_invoices, `invoices are overdue (${money(w.overdue_amount, 0)})`, 'invoices?status=overdue', 'bad'],
-    [w.draft_invoices, 'invoices are drafts, not posted', 'invoices?status=draft', ''],
-    [w.bills_on_hold, 'supplier bills are on hold for match differences', 'bills?status=held', 'bad'],
-    [w.bills_due, 'supplier bills are due within 7 days', 'bills?status=open', 'warn'],
+    [w.po_to_approve, ['purchase order waits for approval', 'purchase orders wait for approval'], 'purchase-orders?status=to_approve', 'warn'],
+    [w.draft_orders, ['sales order is a draft', 'sales orders are drafts'], 'sales-orders?status=draft', ''],
+    [w.to_pick, ['sales order to pick', 'sales orders to pick'], 'sales-orders?status=confirmed', 'info'],
+    [w.to_ship, ['shipment packed and ready to go', 'shipments packed and ready to go'], 'shipments?status=ready', 'info'],
+    [w.po_late, ['purchase order is past its expected date', 'purchase orders are past their expected date'], 'purchase-orders?status=open', 'warn'],
+    [w.overdue_invoices, [`invoice is overdue (${money(w.overdue_amount, 0)})`, `invoices are overdue (${money(w.overdue_amount, 0)})`], 'invoices?status=overdue', 'bad'],
+    [w.draft_invoices, ['invoice is a draft, not posted', 'invoices are drafts, not posted'], 'invoices?status=draft', ''],
+    [w.bills_on_hold, ['supplier bill is on hold for match differences', 'supplier bills are on hold for match differences'], 'bills?status=held', 'bad'],
+    [w.bills_due, ['supplier bill is due within 7 days', 'supplier bills are due within 7 days'], 'bills?status=open', 'warn'],
   ].filter(([n]) => n);
   const todoCard = card('Waiting on someone', todo.length ? h('div', { class: 'stack' }, todo.map(([n, text, href, tone]) =>
-    h('a', { href: '#/' + href, class: 'row', style: { gap: '8px', textDecoration: 'none', color: 'inherit' } }, h('span', { class: `badge ${tone}` }, int(n)), h('span', text))))
+    h('a', { href: '#/' + href, class: 'row', style: { gap: '8px', textDecoration: 'none', color: 'inherit' } }, h('span', { class: `badge ${tone}` }, int(n)), h('span', text[n === 1 ? 0 : 1]))))
     : h('p', { class: 'muted', style: { margin: 0 } }, 'Nothing is waiting.'));
 
   const low = table([
@@ -82,8 +83,8 @@ export async function show(_p, content) {
   ], d.recent, { onRow: (r) => go(`operations/${r.id}`), empty: 'No stock operations yet.' });
 
   const flowCard = card('Goods in and out, last 14 days', h('div', flowChart(d.flow),
-    h('div', { class: 'legend' }, h('span', h('i', { style: { background: '#1f9d66' } }), 'Received or found'),
-      h('span', h('i', { style: { background: '#2f6fd6' } }), 'Issued, scrapped or written off'))));
+    h('div', { class: 'legend' }, h('span', h('i', { style: { background: 'var(--accent)' } }), 'Received or found'),
+      h('span', h('i', { style: { background: 'var(--amber)' } }), 'Issued, scrapped or written off'))));
 
   const side = [todoCard];
   if (can('costs.view') && d.value_by_warehouse?.length) {

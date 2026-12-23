@@ -20,7 +20,8 @@ Zoho Inventory, Fishbowl, SAP EWM) and with the GS1 standards for barcodes and i
 | Goods issue to customers, scrap | ✓ | Picks first-expiring-first, with a pick preview |
 | Adjustments with reason codes | ✓ | |
 | No negative stock, safe with many users | ✓ | Row locks |
-| Reservations for sales orders, available vs reserved | ✓ | FEFO/FIFO, back orders, re-reserve |
+| Reservations for sales orders, available vs reserved | ✓ | FEFO/FIFO, back orders, re-reserve; expired lots are never picked for customers |
+| Undo picking, cancel a picked order or a wave | ✓ | Goods go back to their bins, with a list of what to carry where |
 | Stock card with running balance | ✓ | |
 | Units of measure (UN/ECE Rec. 20) and packagings with conversions | ✓ | Each packaging can carry its own GTIN |
 | Lot / batch and serial number tracking | ✓ | |
@@ -58,8 +59,8 @@ Zoho Inventory, Fishbowl, SAP EWM) and with the GS1 standards for barcodes and i
 | Delivery slip (packing list) and delivery receipt with signature lines | ✓ | Per shipment, PDF |
 | Invoices from shipments, from orders, or typed in; partial invoicing | ✓ | |
 | Gap-free invoice numbering, per series, yearly restart | ✓ | Number given on posting from a locked counter; posted invoices can't change |
-| Credit notes, full or partial, set against the invoice | ✓ | |
-| Customer payments with automatic allocation, receivables aging | ✓ | |
+| Credit notes, full or partial, set against the invoice | ✓ | Never more than was invoiced |
+| Customer payments with automatic allocation, receivables aging | ✓ | Use what is left of a payment later; void a wrong payment |
 | Tax invoice layout: seller and buyer tax IDs, tax summary per rate, exemption and reverse-charge notes, bank details | ✓ | |
 | Certified e-invoicing (BIR, Peppol/EU, GST IRN, ZATCA, CFDI, SDI) | ○ | Not certified anywhere; see the README |
 | Live carrier rates and label APIs | ○ | Tracking links per carrier; labels are GS1-128 SSCC |
@@ -75,7 +76,7 @@ Zoho Inventory, Fishbowl, SAP EWM) and with the GS1 standards for barcodes and i
 | Country presets at setup: formats, tax names, tax ID label, rates | ✓ | About 20 countries; "Other" for the rest |
 | Number and date formats | ✓ | |
 | Incoterms 2020 on POs, orders and shipments | ✓ | |
-| Costs hidden from roles that don't need them | ✓ | |
+| Costs and purchase prices hidden from roles that don't need them | ✓ | |
 | General ledger and accounting | ○ | Export invoices, bills and payments to your accounting system with the API or CSV |
 
 ## GS1 and barcodes
@@ -102,7 +103,8 @@ Zoho Inventory, Fishbowl, SAP EWM) and with the GS1 standards for barcodes and i
 | CSV export: lists and reports | ✓ | |
 | Reports: movements, slow movers, turnover, stock ageing, ABC, sales, purchases | ✓ | |
 | REST API with OpenAPI docs, API keys per role | ✓ | |
-| Webhooks with HMAC signatures and retries | ✓ | 13 events |
+| Webhooks with HMAC signatures and retries | ✓ | 13 events; send a failed one again |
+| Works on phones | ✓ | Slide-in menu, lists as cards |
 | One-command install with Docker, migrations, backups | ✓ | |
 | Email sending (POs, invoices) | ○ | Download the PDF and send it |
 | Single sign-on, two-factor sign-in | ○ | |

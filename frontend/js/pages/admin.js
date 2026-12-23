@@ -106,7 +106,7 @@ async function companyTab(body) {
     tax_id_label: h('input', { value: s.tax_id_label || 'Tax ID' }), tax_id: h('input', { class: 'mono', value: s.tax_id || '' }),
     locale: select(pre.locales.map((x) => ({ value: x, label: `${x} · ${(1234567.89).toLocaleString(x)}` })), s.locale),
     date_format: select(pre.date_formats.map((x) => ({ value: x, label: x })), s.date_format),
-    brand_color: h('input', { type: 'color', value: s.brand_color || '#0b6e8a' }),
+    brand_color: h('input', { type: 'color', value: s.brand_color || '#2f5bea' }),
     doc_footer: h('textarea', { rows: 2, placeholder: 'Printed at the foot of every document' }, s.doc_footer || ''),
     bank_details: h('textarea', { rows: 3, placeholder: 'Printed on invoices, for customers paying by transfer' }, s.bank_details || ''),
     payment_terms_days: h('input', { type: 'number', min: 0, max: 365, value: s.payment_terms_days }),
@@ -354,7 +354,7 @@ export async function account(_p, content) {
 }
 
 export function forcePassword(root, restart) {
-  clear(root, h('div', { class: 'auth' }, h('div', { class: 'box' },
+  clear(root, h('div', { class: 'auth solo' }, h('div', { class: 'box' },
     h('div', { class: 'brand' }, svg(ICONS.logo), 'Stowline'),
     passwordForm(() => restart(), h('p', { style: { margin: 0 } }, `Welcome, ${app.user.name}. Choose your own password to continue.`)))));
 }

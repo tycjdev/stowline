@@ -122,7 +122,7 @@ def invoice_pdf(iid: int, db: Session = Depends(get_db), _=Depends(need("finance
         raise HTTPException(404, "That invoice doesn't exist.")
     s, f = app_settings(db), _fmt(db)
     credit = inv.kind == "credit_note"
-    title = "Credit note" if credit else ("Tax invoice" if s.tax_id and inv.tax_total else "Invoice")
+    title = "Credit note" if credit else ("Tax invoice" if s.tax_id and inv.tax_total and s.country != "US" else "Invoice")
     pdf = Doc(s, title, inv.number or "Draft", draft=inv.status == "draft", fmt=f)
     so = db.get(SalesOrder, inv.sales_order_id) if inv.sales_order_id else None
     sh = db.get(Shipment, inv.shipment_id) if inv.shipment_id else None
@@ -282,17 +282,17 @@ def shipping_labels(shid: int, db: Session = Depends(get_db), _=Depends(require_
         pdf.add_page()
         pdf.set_font("DejaVu", "", 7)
         pdf.set_xy(5, 5)
-        pdf.multi_cell(45, 3.2, "FROM\n" + "\n".join(x for x in (s.company_name, wh.address, wh.city, wh.country) if x))
+        pdf.multi_cell(45, 3.2, "FROM\n" + "\n".join(x for x in (s.company_name, wh.address, wh.city, wh.country) if x), align="L")
         pdf.set_xy(52, 5)
         pdf.set_font("DejaVu", "B", 9)
-        pdf.multi_cell(45, 4, (sh.carrier.name if sh.carrier else "Carrier") + ("\n" + sh.service if sh.service else ""))
+        pdf.multi_cell(45, 4, (sh.carrier.name if sh.carrier else "Carrier") + ("\n" + sh.service if sh.service else ""), align="L")
         pdf.line(4, 26, 97.6, 26)
         pdf.set_xy(5, 28)
         pdf.set_font("DejaVu", "", 7)
         pdf.cell(0, 3.5, "SHIP TO", new_x="LMARGIN", new_y="NEXT")
         pdf.set_x(5)
         pdf.set_font("DejaVu", "B", 11)
-        pdf.multi_cell(90, 5, "\n".join(x for x in (sh.order.customer.name, sh.ship_to) if x)[:300])
+        pdf.multi_cell(90, 5, "\n".join(x for x in (sh.order.customer.name, sh.ship_to) if x)[:300], align="L")
         pdf.line(4, 62, 97.6, 62)
         pdf.set_xy(5, 64)
         pdf.set_font("DejaVu", "", 8)
@@ -301,7 +301,7 @@ def shipping_labels(shid: int, db: Session = Depends(get_db), _=Depends(require_
             info.append(f"Weight {f.qty(p.weight_kg)} kg")
         if sh.order.customer_ref:
             info.append(f"PO {sh.order.customer_ref}")
-        pdf.multi_cell(90, 4, "\n".join(info))
+        pdf.multi_cell(90, 4, "\n".join(info), align="L")
         if sh.tracking_number:
             pdf.set_xy(5, 88)
             pdf.set_font("DejaVu", "B", 9)

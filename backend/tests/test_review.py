@@ -1,4 +1,4 @@
-"""Each test says what a user would expect. A failure is a finding."""
+"""Things that once went wrong: each test says what a person using Stowline would expect to happen."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import pytest

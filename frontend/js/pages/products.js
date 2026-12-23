@@ -67,7 +67,7 @@ export async function detail({ id }, content) {
     h('dt', 'HS code / origin'), h('dd', [p.hs_code, p.country_of_origin].filter(Boolean).join(' · ') || '—'),
   );
 
-  const byWh = h('div', { class: 'grid k3' },
+  const byWh = h('div', { class: 'grid k4' },
     h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'On hand, all warehouses'), h('div', { class: 'value' }, qty(p.on_hand, u)),
       costs ? h('div', { class: 'note' }, `Value ${money(p.value)}`) : null),
     ...p.by_warehouse.map((w) => h('div', { class: 'card kpi' }, h('div', { class: 'label' }, `${w.code} · ${w.name}`), h('div', { class: 'value' }, qty(w.qty, u)),
@@ -142,7 +142,7 @@ export async function edit({ id }, content) {
     width_cm: inp('width_cm', { type: 'number', min: 0, step: 'any' }),
     height_cm: inp('height_cm', { type: 'number', min: 0, step: 'any' }),
     hs_code: inp('hs_code', { maxlength: 12 }),
-    country_of_origin: inp('country_of_origin', { maxlength: 2, placeholder: 'PH' }),
+    country_of_origin: inp('country_of_origin', { maxlength: 2, placeholder: 'US' }),
   };
   if (p) f.costing_method.querySelector('option[value=""]').remove();
   const expiryRow = h('label', { class: 'check' }, f.track_expiry, 'Track expiry dates (first expiring, first out)');

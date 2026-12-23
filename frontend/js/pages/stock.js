@@ -98,7 +98,7 @@ export async function ledger(_p, content, query = {}) {
   const body = h('div');
   const search = h('input', { type: 'search', placeholder: 'SKU, product, operation, reference or partner' });
   const wh = select(await whOptions(), state.warehouse_id);
-  const kind = select([{ value: '', label: 'All types' }, ...['receipt', 'transfer', 'issue', 'adjustment', 'scrap'].map((k) => ({ value: k, label: KIND_LABEL[k] }))], '');
+  const kind = select([{ value: '', label: 'All types' }, ...['receipt', 'pick', 'shipment', 'issue', 'transfer', 'adjustment', 'count', 'return', 'scrap'].map((k) => ({ value: k, label: KIND_LABEL[k] }))], '');
   const from = h('input', { type: 'date', 'aria-label': 'From date' });
   const to = h('input', { type: 'date', 'aria-label': 'To date' });
   const filterNote = h('div', { class: 'alert info', hidden: !(state.product_id || state.lot_id) });

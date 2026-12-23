@@ -1,7 +1,7 @@
 import { get, post } from '../api.js';
 import { app, can, carriers, go, warehouses } from '../state.js';
 import {
-  alertBox, busy, card, clear, confirmBox, date, dateTime, debounce, field, h, modal, money, pageHead, pager, qty, select, statusBadge, table, toast,
+  alertBox, busy, card, clear, confirmBox, date, dateTime, debounce, factsWide, field, h, modal, money, pageHead, pager, plural, qty, select, statusBadge, table, toast,
 } from '../ui.js';
 import { KINDS, actionButton, moneyLines, pdfButton, totalsBox } from './docs.js';
 
@@ -25,25 +25,34 @@ export async function soDetail({ id }, content) {
         out = await post(`/sales-orders/${so.id}/action`, { action, force: true });
       } else throw e;
     }
+    if (out.put_back?.length) carryBack(so.number, out.put_back);
     toast(out.warnings?.length ? `Done. Not enough stock for: ${out.warnings.join('; ')}` : `${so.number}: ${label.toLowerCase()} done.`, !!out.warnings?.length);
     reload();
   }, cls);
-  const picked = so.lines.some((l) => l.qty_picked > 0 || l.qty_shipped > 0);
+  const shipped = so.lines.some((l) => l.qty_shipped > 0);
+  const working = ['confirmed', 'picking', 'packed', 'partial'].includes(so.status);
   const toPick = so.reservations.filter((r) => !r.picked);
   const packable = so.reservations.filter((r) => r.picked);
   const backorder = so.lines.some((l) => l.qty_backorder > 0);
   const btns = [];
   if (so.status === 'draft' && can('sales.edit')) btns.push(h('a', { class: 'btn', href: `#/sales-orders/${so.id}/edit` }, 'Edit'), act('confirm', 'Confirm order', 'primary'));
-  if (['confirmed', 'picking', 'partial'].includes(so.status) && backorder && can('sales.edit')) btns.push(act('reserve', 'Reserve again'));
+  if (working && backorder && can('sales.edit')) btns.push(act('reserve', 'Reserve again'));
   if (toPick.length) {
     btns.push(pdfButton(`/api/documents/pick-list.pdf?order_id=${so.id}`, 'Pick list'));
     if (can('fulfil')) btns.push(act2('Pick everything', async () => { await post(`/sales-orders/${so.id}/pick`, {}); toast('Picked to the packing area.'); reload(); }, 'primary'));
   }
-  if (packable.length && can('fulfil')) btns.push(h('button', { class: 'primary', onclick: () => packDialog(so, reload) }, 'Pack and ship'));
+  const atDock = so.shipments.some((s) => s.status === 'ready');
+  if (packable.length && can('fulfil')) {
+    btns.push(h('button', { class: 'primary', onclick: () => packDialog(so, reload) }, 'Pack and ship'), actionButton('Undo picking', async () => {
+      if (!(await confirmBox('Undo picking?', `The picked goods go back to the bins they came from and stay reserved for this order.${atDock ? ' The packed shipment is cancelled.' : ''}`, 'Undo picking'))) return;
+      const out = await post(`/sales-orders/${so.id}/unpick`);
+      carryBack(so.number, out.put_back); reload();
+    }));
+  }
   if (!['draft', 'cancelled'].includes(so.status) && can('invoice.edit') && so.invoiced_pct < 100) btns.push(h('button', { onclick: () => invoiceDialog(so) }, 'Create invoice'));
-  if (so.status === 'confirmed' && !picked && can('sales.edit')) btns.push(act('to_draft', 'Back to draft'));
-  if (['draft', 'confirmed'].includes(so.status) && !picked && can('sales.edit')) btns.push(act('cancel', 'Cancel order', 'danger', 'Cancel this order? Reserved stock is released.'));
-  if (['partial', 'shipped'].includes(so.status) && can('sales.edit')) btns.push(act('close', 'Close', '', 'Close this order? What is still open is no longer owed to the customer, and reservations are released.'));
+  if (working && !shipped && !packable.length && can('sales.edit')) btns.push(act('to_draft', 'Back to draft'));
+  if ((so.status === 'draft' || working) && !shipped && can('sales.edit')) btns.push(act('cancel', 'Cancel order', 'danger', packable.length ? 'Cancel this order? Its picked goods go back to their bins and are free to sell again.' : 'Cancel this order? Reserved stock is released.'));
+  if ((working || so.status === 'shipped') && shipped && can('sales.edit')) btns.push(act('close', 'Close order', '', 'Close this order? What has not shipped is dropped, and its goods are free to sell again.'));
 
   const facts = h('dl', { class: 'facts' },
     h('dt', 'Customer'), h('dd', h('a', { href: `#/partners/${so.customer_id}` }, so.customer)),
@@ -65,7 +74,7 @@ export async function soDetail({ id }, content) {
     pageHead(so.number, h('span', statusBadge(so.status, SO_STATUS[so.status]), ' ', so.customer), ...btns),
     h('div', { class: 'stack' },
       backorder && so.status !== 'draft' && so.status !== 'closed' ? alertBox('warn', 'Part of this order has no stock to reserve yet. Receive more, then press Reserve again.') : null,
-      h('div', { class: 'grid split' }, card('Lines', h('div', { class: 'stack' }, lines, totalsBox(so))), card('Details', facts)),
+      card('Lines', h('div', { class: 'stack' }, lines, totalsBox(so))), card('Details', factsWide(facts)),
       so.reservations.length ? card('Reserved stock', table([
         { label: 'SKU', key: 'sku' }, { label: 'Location', render: (r) => h('span', { class: 'mono' }, r.location) },
         { label: 'Lot', render: (r) => r.lot || '—' }, { label: 'Expiry', render: (r) => date(r.expiry) },
@@ -83,6 +92,14 @@ export async function soDetail({ id }, content) {
 }
 
 const act2 = actionButton;
+
+// After goods are put back in the system, somebody has to carry them. Say what goes where.
+function carryBack(number, list) {
+  if (!list?.length) return;
+  let m;
+  const ok = h('button', { class: 'primary', onclick: () => m.close() }, 'Done');
+  m = modal(`${number}: carry these back`, h('div', 'Stock is updated. Take the goods from the packing area to:', h('ul', { class: 'carry' }, list.map((x) => h('li', x)))), { actions: [ok] });
+}
 
 function invoiceDialog(so) {
   const basis = select([{ value: 'shipped', label: 'What has shipped and isn\'t invoiced yet' }, { value: 'ordered', label: 'The whole order (invoice before shipping)' }], so.shipped_pct > 0 ? 'shipped' : 'ordered');
@@ -188,8 +205,12 @@ export async function waveDetail({ id }, content) {
   const w = await get(`/waves/${id}`);
   const btns = [pdfButton(`/api/documents/pick-list.pdf?wave_id=${w.id}`, 'Pick list')];
   if (w.status === 'open' && can('fulfil') && w.to_pick) btns.push(actionButton('Mark all picked', async () => { await post(`/waves/${w.id}/pick`); toast(`${w.number} picked.`); waveDetail({ id }, content); }, 'primary'));
+  if (w.status === 'open' && can('fulfil')) btns.push(actionButton('Cancel wave', async () => {
+    if (!(await confirmBox('Cancel this wave?', 'Its orders keep their stock and can go into another wave.', 'Cancel wave', true))) return;
+    await post(`/waves/${w.id}/cancel`); toast(`${w.number} cancelled.`); go('waves');
+  }, 'danger'));
   clear(content, h('div', { class: 'crumbs' }, h('a', { href: '#/waves' }, 'Pick waves'), ' / ', w.number),
-    pageHead(w.number, h('span', statusBadge(w.status), ` ${w.warehouse} · ${w.orders.length} orders`), ...btns),
+    pageHead(w.number, h('span', statusBadge(w.status), ` ${w.warehouse} · ${plural(w.orders.length, 'order')}`), ...btns),
     h('div', { class: 'stack' },
       card('Pick list, in walking order', table([
         { label: 'Location', render: (r) => h('b', { class: 'mono' }, r.location) }, { label: 'SKU', key: 'sku' }, { label: 'Product', key: 'product' },

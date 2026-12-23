@@ -1,7 +1,7 @@
 import { del, get, post } from '../api.js';
-import { app, can, go, partnersOf } from '../state.js';
+import { app, can, go, partnersOf, payMethod, PAY_METHODS } from '../state.js';
 import {
-  alertBox, busy, card, clear, confirmBox, date, field, h, modal, money, pageHead, pager, qty, select, statusBadge, table, todayISO, toast,
+  alertBox, askText, busy, card, clear, confirmBox, date, factsWide, field, h, modal, money, pageHead, pager, qty, select, statusBadge, table, todayISO, toast,
 } from '../ui.js';
 import { actionButton, moneyLines, pdfButton, totalsBox } from './docs.js';
 import { payDialog } from './purchasing.js';
@@ -44,10 +44,10 @@ export async function invoiceDetail({ id }, content) {
     pageHead(inv.number || `Draft ${label.toLowerCase()}`, h('span', statusBadge(inv.status, INV_STATUS[inv.status]), ' ', credit ? h('span', { class: 'badge warn' }, 'Credit note') : null, ' ', inv.customer), ...btns),
     h('div', { class: 'stack' },
       inv.status === 'draft' ? alertBox('info', `This is a draft. It gets its number when you post it, so the ${label.toLowerCase()} numbers have no gaps.`) : null,
-      h('div', { class: 'grid split' }, card('Lines', h('div', { class: 'stack' }, moneyLines(inv), totalsBox(inv))), card('Details', facts)),
+      card('Lines', h('div', { class: 'stack' }, moneyLines(inv), totalsBox(inv))), card('Details', factsWide(facts)),
       h('div', { class: 'grid k2' },
         card(credit ? 'Applied' : 'Payments', table([{ label: 'Number', render: (p) => h('span', { class: 'mono' }, p.number) }, { label: 'Date', render: (p) => date(p.date) },
-          { label: 'How', render: (p) => p.method }, { label: 'Reference', render: (p) => p.reference || '—' },
+          { label: 'How', render: (p) => payMethod(p.method) }, { label: 'Reference', render: (p) => p.reference || '—' },
           { label: 'Amount', num: true, render: (p) => money(p.amount, null, inv.currency) }], inv.payments, { empty: credit ? 'Not applied yet.' : 'No payments yet.' })),
         !credit ? card('Credit notes', table([{ label: 'Number', render: (c) => h('a', { class: 'mono', href: `#/invoices/${c.id}` }, c.number || 'Draft') },
           { label: 'Status', render: (c) => statusBadge(c.status, INV_STATUS[c.status]) }, { label: 'Total', num: true, render: (c) => money(c.total, null, inv.currency) }],
@@ -64,7 +64,7 @@ function creditDialog(inv) {
   const err = alertBox('bad'); err.hidden = true;
   const ok = h('button', { class: 'primary' }, 'Create draft');
   const m = modal(`Credit note for ${inv.number}`, h('div', { class: 'stack' }, err, field('Reason (printed on the credit note)', reason),
-    h('label', { class: 'check' }, whole, ' Credit the whole invoice'), part), { wide: true, actions: [ok] });
+    h('label', { class: 'check' }, whole, inv.credit_notes?.length ? ' Credit everything not credited yet' : ' Credit the whole invoice'), part), { wide: true, actions: [ok] });
   ok.addEventListener('click', () => busy(ok, async () => {
     if (!reason.value.trim()) throw new Error('Give a reason. It is printed on the credit note.');
     const lines = whole.checked ? null : qtys.filter((x) => Number(x.input.value) > 0).map((x) => ({ invoice_line_id: x.l.id, qty: Number(x.input.value) }));
@@ -103,9 +103,11 @@ export async function payments(_p, content, query = {}) {
       { label: 'Number', render: (p) => h('span', { class: 'mono' }, p.number) }, { label: 'Date', render: (p) => date(p.date) },
       { label: 'Direction', render: (p) => h('span', { class: `badge ${p.direction === 'in' ? 'ok' : 'info'}` }, p.direction === 'in' ? 'In' : 'Out') },
       { label: 'Customer / supplier', render: (p) => h('a', { href: `#/partners/${p.partner_id}` }, p.partner) },
-      { label: 'How', key: 'method' }, { label: 'Reference', render: (p) => p.reference || '—' },
-      { label: 'Not allocated', num: true, render: (p) => (Number(p.unallocated) ? money(p.unallocated, null, p.currency) : '') },
-      { label: 'Amount', num: true, render: (p) => money(p.amount, null, p.currency) }], data.items, { empty: 'No payments yet.' }),
+      { label: 'How', render: (p) => payMethod(p.method) }, { label: 'Reference', render: (p) => p.reference || '—' },
+      { label: 'Left to use', num: true, render: (p) => (Number(p.unallocated) ? money(p.unallocated, null, p.currency) : '') },
+      { label: 'Amount', num: true, render: (p) => (p.voided_at ? h('s', { class: 'muted' }, money(p.amount, null, p.currency)) : money(p.amount, null, p.currency)) },
+      { label: '', render: (p) => (p.voided_at ? h('span', { class: 'badge', title: p.void_reason || '' }, 'Voided') : can('payments.edit') ? h('div', { class: 'row', style: { gap: '6px', justifyContent: 'flex-end' } },
+        Number(p.unallocated) ? act('Use', () => usePayment(p, load)) : null, act('Void', () => voidPayment(p, load))) : '') }], data.items, { empty: 'No payments yet.' }),
     data.total > data.per_page ? pager(data, (pg) => { state.page = pg; load(); }) : null);
   }
   dir.addEventListener('change', () => { state.direction = dir.value; state.page = 1; load(); });
@@ -113,6 +115,35 @@ export async function payments(_p, content, query = {}) {
     can('payments.edit') ? h('button', { class: 'primary', onclick: () => newPayment(load) }, 'Record payment') : null),
   h('section', { class: 'card' }, h('div', { class: 'filters' }, dir), body));
   await load();
+}
+
+const act = (label, fn) => { const b = actionButton(label, fn); b.classList.add('small'); return b; };
+
+async function voidPayment(p, after) {
+  const reason = await askText(`Void ${p.number}?`, 'Reason', { okLabel: 'Void payment', placeholder: 'Typed twice, wrong customer…',
+    text: `${money(p.amount, null, p.currency)} ${p.direction === 'in' ? 'from' : 'to'} ${p.partner} no longer counts, and what it paid is open again. The payment stays on the list as voided.` });
+  if (reason === null) return;
+  await post(`/payments/${p.id}/void`, { reason });
+  toast(`${p.number} voided.`);
+  after();
+}
+
+async function usePayment(p, after) {
+  const word = p.direction === 'in' ? 'invoice' : 'bill';
+  const data = await get(`/${word}s`, { [p.direction === 'in' ? 'customer_id' : 'supplier_id']: p.partner_id, status: 'open', ...(p.direction === 'in' ? { kind: 'invoice' } : {}) });
+  const open = data.items.filter((d) => d.currency === p.currency && !d.on_hold);
+  if (!open.length) { toast(`${p.partner} has no open ${word} in ${p.currency}.`, true); return; }
+  const pick = select(open.map((d) => ({ value: d.id, label: `${d.number} · due ${date(d.due_date)} · open ${money(d.open, null, d.currency)}` })), open[0].id);
+  const amount = h('input', { type: 'number', min: 0, step: 'any', value: Math.min(p.unallocated, open[0].open) });
+  pick.addEventListener('change', () => { amount.value = Math.min(p.unallocated, open.find((d) => String(d.id) === pick.value).open); });
+  const err = alertBox('bad'); err.hidden = true;
+  const ok = h('button', { class: 'primary' }, 'Use payment');
+  const m = modal(`Use ${p.number}`, h('div', { class: 'stack' }, err, h('p', { style: { margin: 0 } }, `${money(p.unallocated, null, p.currency)} is left of this payment.`),
+    field(word[0].toUpperCase() + word.slice(1), pick), field(`Amount (${p.currency})`, amount)), { actions: [ok] });
+  ok.addEventListener('click', () => busy(ok, async () => {
+    await post(`/payments/${p.id}/allocate`, { [`${word}_id`]: Number(pick.value), amount: Number(amount.value) });
+    m.close(); toast('Payment used.'); after();
+  }, err));
 }
 
 async function newPayment(after) {
@@ -126,7 +157,7 @@ async function newPayment(after) {
   const amount = h('input', { type: 'number', min: 0, step: 'any' });
   const cur = h('input', { class: 'mono', maxlength: 3, style: { width: '80px' } });
   const dt = h('input', { type: 'date', value: todayISO() });
-  const method = select(['bank', 'cash', 'card', 'cheque', 'e-wallet', 'other'].map((x) => ({ value: x, label: x[0].toUpperCase() + x.slice(1) })), 'bank');
+  const method = select(PAY_METHODS.map((x) => ({ value: x, label: payMethod(x) })), 'bank');
   const ref = h('input');
   dir.addEventListener('change', fill);
   partner.addEventListener('change', async () => { const list = await partnersOf(dir.value === 'in' ? 'customer' : 'supplier'); cur.value = list.find((p) => String(p.id) === partner.value)?.currency || cur.value; });

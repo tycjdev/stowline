@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from stowline import gs1
 from stowline.db import SessionLocal
 from stowline.models import (
-    AppSettings, AuditEvent, Category, Location, Lot, Packaging, Product, ReorderRule, StockQuant, Uom, User, Warehouse,
+    AppSettings, AuditEvent, Category, Location, Lot, Packaging, Product, ReorderRule, StockQuant, Tax, Uom, User, Warehouse,
 )
 from stowline.routes.config import apply_preset
 from stowline.routes.places import DEFAULT_LOCATIONS
@@ -24,58 +24,58 @@ from stowline.security import hash_password
 from stowline.stock import StockError, create_operation, lot_for, post_move, virtual_location
 
 USERS = [
-    ("admin@demo.stowline", "Maria Santos", "admin", "Stowline-admin-1"),
-    ("warehouse@demo.stowline", "Jun Reyes", "warehouse", "Stowline-warehouse-1"),
-    ("purchasing@demo.stowline", "Liza Gomez", "purchasing", "Stowline-purchasing-1"),
-    ("sales@demo.stowline", "Paolo Cruz", "sales", "Stowline-sales-1"),
+    ("admin@demo.stowline", "Dana Whitfield", "admin", "Stowline-admin-1"),
+    ("warehouse@demo.stowline", "Marcus Bell", "warehouse", "Stowline-warehouse-1"),
+    ("purchasing@demo.stowline", "Priya Nair", "purchasing", "Stowline-purchasing-1"),
+    ("sales@demo.stowline", "Owen Clarke", "sales", "Stowline-sales-1"),
     ("viewer@demo.stowline", "Grace Tan", "viewer", "Stowline-viewer-1"),
 ]
 
 WAREHOUSES = [
     # code, name, address, city, aisles, racks, levels, bins
-    ("MNL", "Manila Distribution Center", "Km 14 MacArthur Highway, Malinta", "Valenzuela City", ["A", "B", "C"], 4, 3, 2),
-    ("CEB", "Cebu Hub", "Ouano Avenue, Subangdaku", "Mandaue City", ["A", "B"], 3, 2, 1),
-    ("DVO", "Davao Depot", "R. Castillo Street, Agdao", "Davao City", ["A"], 2, 2, 1),
+    ("CMH", "Columbus Distribution Center", "4200 Sample Parkway", "Columbus, OH 43004", ["A", "B", "C"], 4, 3, 2),
+    ("RNO", "Reno West Hub", "880 Example Drive", "Reno, NV 89502", ["A", "B"], 3, 2, 1),
+    ("SAV", "Savannah Depot", "15 Placeholder Road", "Savannah, GA 31401", ["A"], 2, 2, 1),
 ]
 
-CUSTOMERS = ["Mabuhay Mart Quezon City", "Golden Harvest Grocery", "Tindahan ni Aling Nena", "Metro Fresh Supermarket",
-             "Sunrise Hardware Supply", "Isla Builders Depot", "Kalayaan Construction", "Bagong Silang Sari-sari",
-             "Visayas Home Center", "Mindanao Agri Trading"]
-SUPPLIERS = {"grocery": "Luzon Food Distributors Inc.", "bev": "Pacific Beverage Co.", "home": "CleanHome Manufacturing",
-             "hw": "Northbuild Industrial Supply", "el": "BrightLine Electrical Corp.", "eq": "Scanlogic Asia Pte."}
+CUSTOMERS = ["Maple Street Market", "Golden Acre Grocery", "Nora's Corner Store", "Freshway Supermarkets",
+             "Sunrise Hardware Supply", "Lakeshore Builders Depot", "Ridgeline Construction", "Pine Hollow Pantry",
+             "Sierra Home Center", "Prairie Farm Supply"]
+SUPPLIERS = {"grocery": "Heartland Food Distributors", "bev": "Clearwater Beverage Co.", "home": "CleanHome Manufacturing",
+             "hw": "Northbuild Industrial Supply", "el": "BrightLine Electrical", "eq": "Nordscan GmbH"}
 
 # sku, name, category, uom, tracking, expiry shelf days (None = no expiry), cost, price, packagings, demand/day,
 # supplier, costing, reorder point
 PRODUCTS = [
-    ("GRC-RICE-25", "Premium jasmine rice, 25 kg sack", "Grocery", "BG", "lot", 365, 1450, 1650, [], 6, "grocery", "fifo", 80),
-    ("GRC-SARD-155", "Sardines in tomato sauce, 155 g can", "Grocery", "H87", "lot", 730, 22, 28, [("Case of 100", 100)], 160, "grocery", "fifo", 1500),
-    ("GRC-CBEEF-260", "Corned beef, 260 g can", "Grocery", "H87", "lot", 730, 68, 85, [("Case of 48", 48)], 70, "grocery", "fifo", 600),
-    ("GRC-NOOD-60", "Instant stir-fry noodles, 60 g pack", "Grocery", "H87", "lot", 270, 13, 16, [("Case of 72", 72)], 300, "grocery", "fifo", 3000),
-    ("GRC-OIL-1L", "Coconut cooking oil, 1 L bottle", "Grocery", "H87", "lot", 540, 95, 118, [("Case of 12", 12)], 40, "grocery", "average", 400),
-    ("GRC-SUG-1KG", "Refined white sugar, 1 kg pack", "Grocery", "H87", "none", None, 72, 88, [("Bale of 20", 20)], 50, "grocery", "average", 500),
-    ("BEV-WTR-500", "Purified drinking water, 500 mL", "Beverages", "H87", "lot", 365, 9, 13, [("Case of 24", 24)], 400, "bev", "fifo", 4000),
-    ("BEV-COF-3IN1", "3-in-1 coffee mix, 30-sachet pack", "Beverages", "H87", "lot", 540, 165, 199, [("Case of 24", 24)], 25, "bev", "fifo", 240),
-    ("BEV-MJU-1L", "Mango juice drink, 1 L carton", "Beverages", "H87", "lot", 120, 58, 75, [("Case of 12", 12)], 45, "bev", "fifo", 360),
-    ("HH-DET-1KG", "Laundry detergent powder, 1 kg", "Household", "H87", "lot", None, 118, 145, [("Case of 12", 12)], 30, "home", "average", 240),
-    ("HH-DSH-500", "Dishwashing liquid, 500 mL", "Household", "H87", "none", None, 54, 69, [("Case of 24", 24)], 35, "home", "average", 300),
-    ("HH-TIS-12", "Bathroom tissue, 12-roll pack", "Household", "H87", "none", None, 135, 168, [("Bale of 8", 8)], 20, "home", "average", 160),
-    ("HW-CEM-40", "Portland cement Type 1, 40 kg bag", "Hardware & building", "BG", "lot", 90, 238, 275, [], 60, "hw", "fifo", 500),
-    ("HW-PVC-2IN", "PVC pipe 2 in x 3 m, Sch 40", "Hardware & building", "H87", "none", None, 310, 395, [("Bundle of 10", 10)], 8, "hw", "fifo", 60),
-    ("HW-GI-26", "GI corrugated roofing sheet, ga 26 x 8 ft", "Hardware & building", "H87", "none", None, 420, 520, [("Bundle of 10", 10)], 0.05, "hw", "fifo", 40),
-    ("HW-NAIL-3", "Common wire nails, 3 in", "Hardware & building", "KGM", "none", None, 92, 115, [("Box of 25 kg", 25)], 18, "hw", "average", 150),
-    ("HW-PNT-4L", "Acrylic latex paint, white, 4 L", "Hardware & building", "H87", "lot", 730, 780, 945, [("Case of 4", 4)], 5, "hw", "fifo", 40),
-    ("EL-LED-9W", "LED bulb 9 W, E27, daylight", "Electrical", "H87", "none", None, 48, 79, [("Box of 10", 10), ("Case of 100", 100)], 45, "el", "fifo", 400),
-    ("EL-THHN-35", "THHN wire 3.5 mm², stranded", "Electrical", "MTR", "lot", None, 21.5, 29, [("Roll of 150 m", 150)], 120, "el", "fifo", 1500),
-    ("EL-EXT-4G", "Extension cord, 4 gang, 3 m", "Electrical", "H87", "none", None, 265, 349, [("Case of 20", 20)], 6, "el", "fifo", 40),
-    ("EQ-SCN-BT", "Bluetooth barcode scanner, 2D", "Equipment", "H87", "serial", None, 4800, 6200, [], 0.15, "eq", "fifo", 3),
-    ("EQ-PRN-4IN", "Thermal label printer, 4 in, 203 dpi", "Equipment", "H87", "serial", None, 9500, 12400, [], 0.08, "eq", "fifo", 2),
-    ("EQ-PJ-25T", "Hand pallet jack, 2.5 t", "Equipment", "H87", "serial", None, 14500, 18900, [], 0.0, "eq", "fifo", 1),
+    ("GRC-RICE-25", "Jasmine rice, 25 lb bag", "Grocery", "BG", "lot", 365, 17.5, 22.9, [], 6, "grocery", "fifo", 80),
+    ("GRC-SARD-155", "Sardines in tomato sauce, 5.5 oz can", "Grocery", "H87", "lot", 730, 0.92, 1.29, [("Case of 100", 100)], 160, "grocery", "fifo", 1500),
+    ("GRC-CBEEF-260", "Corned beef, 12 oz can", "Grocery", "H87", "lot", 730, 2.85, 3.79, [("Case of 48", 48)], 70, "grocery", "fifo", 600),
+    ("GRC-NOOD-60", "Instant noodles, 3 oz pack", "Grocery", "H87", "lot", 270, 0.24, 0.35, [("Case of 72", 72)], 300, "grocery", "fifo", 3000),
+    ("GRC-OIL-1L", "Cooking oil, 32 fl oz bottle", "Grocery", "H87", "lot", 540, 3.1, 4.25, [("Case of 12", 12)], 40, "grocery", "average", 400),
+    ("GRC-SUG-1KG", "White sugar, 4 lb bag", "Grocery", "H87", "none", None, 2.05, 2.79, [("Bale of 20", 20)], 50, "grocery", "average", 500),
+    ("BEV-WTR-500", "Purified water, 16.9 fl oz bottle", "Beverages", "H87", "lot", 365, 0.16, 0.25, [("Case of 24", 24)], 400, "bev", "fifo", 4000),
+    ("BEV-COF-3IN1", "Instant coffee sticks, box of 30", "Beverages", "H87", "lot", 540, 5.4, 7.49, [("Case of 24", 24)], 25, "bev", "fifo", 240),
+    ("BEV-MJU-1L", "Mango juice, 32 fl oz carton", "Beverages", "H87", "lot", 120, 1.85, 2.59, [("Case of 12", 12)], 45, "bev", "fifo", 360),
+    ("HH-DET-1KG", "Laundry detergent powder, 40 oz", "Household", "H87", "lot", None, 4.2, 5.95, [("Case of 12", 12)], 30, "home", "average", 240),
+    ("HH-DSH-500", "Dish soap, 18 fl oz", "Household", "H87", "none", None, 1.7, 2.45, [("Case of 24", 24)], 35, "home", "average", 300),
+    ("HH-TIS-12", "Bathroom tissue, 12-roll pack", "Household", "H87", "none", None, 5.8, 7.9, [("Bale of 8", 8)], 20, "home", "average", 160),
+    ("HW-CEM-94", "Portland cement Type I, 94 lb bag", "Hardware and building", "BG", "lot", 90, 10.8, 14.5, [], 60, "hw", "fifo", 500),
+    ("HW-PVC-2IN", "PVC pipe 2 in x 10 ft, Sch 40", "Hardware and building", "H87", "none", None, 9.2, 13.4, [("Bundle of 10", 10)], 8, "hw", "fifo", 60),
+    ("HW-GI-26", "Corrugated roofing sheet, 26 ga x 8 ft", "Hardware and building", "H87", "none", None, 18.5, 26, [("Bundle of 10", 10)], 0.05, "hw", "fifo", 40),
+    ("HW-NAIL-3", "Common wire nails, 3 in", "Hardware and building", "LBR", "none", None, 1.55, 2.3, [("Box of 25 lb", 25)], 18, "hw", "average", 150),
+    ("HW-PNT-1G", "Interior latex paint, white, 1 gal", "Hardware and building", "H87", "lot", 730, 16.4, 24.5, [("Case of 4", 4)], 5, "hw", "fifo", 40),
+    ("EL-LED-9W", "LED bulb 9 W, E26, daylight", "Electrical", "H87", "none", None, 1.35, 2.4, [("Box of 10", 10), ("Case of 100", 100)], 45, "el", "fifo", 400),
+    ("EL-THHN-12", "THHN wire 12 AWG, stranded", "Electrical", "FOT", "lot", None, 0.19, 0.32, [("Roll of 500 ft", 500)], 400, "el", "fifo", 5000),
+    ("EL-EXT-4G", "Extension cord, 4 outlets, 10 ft", "Electrical", "H87", "none", None, 7.6, 11.9, [("Case of 20", 20)], 6, "el", "fifo", 40),
+    ("EQ-SCN-BT", "Bluetooth barcode scanner, 2D", "Equipment", "H87", "serial", None, 92, 139, [], 0.15, "eq", "fifo", 3),
+    ("EQ-PRN-4IN", "Thermal label printer, 4 in, 203 dpi", "Equipment", "H87", "serial", None, 178, 259, [], 0.08, "eq", "fifo", 2),
+    ("EQ-PJ-25T", "Hand pallet jack, 5,500 lb", "Equipment", "H87", "serial", None, 245, 359, [], 0.0, "eq", "fifo", 1),
 ]
 
 
 def at(day: date, hour: int, minute: int = 0) -> datetime:
-    """A time on a day in Manila time (UTC+8), as UTC, never later than a few minutes ago."""
-    t = datetime.combine(day, time(hour, minute), tzinfo=UTC) - timedelta(hours=8)
+    """A time on a day in US Eastern standard time, as UTC, never later than a few minutes ago."""
+    t = datetime.combine(day, time(hour, minute), tzinfo=UTC) + timedelta(hours=5)
     return min(t, datetime.now(UTC) - timedelta(minutes=rnd_minutes(day, hour, minute)))
 
 
@@ -97,15 +97,23 @@ def run() -> None:
         s = db.get(AppSettings, 1) or AppSettings(id=1)
         db.add(s)
         db.flush()
-        apply_preset(db, "PH", "PHP")
-        s.company_name, s.expiry_warning_days, s.gs1_company_prefix = "Bayanihan Distribution Corp.", 60, "4801234"
-        s.legal_name = "Bayanihan Distribution Corporation"
-        s.address = "Km 14 MacArthur Highway, Malinta\nValenzuela City 1440, Metro Manila, Philippines"
-        s.phone, s.email, s.website = "+63 2 8123 4567", "orders@bayanihan.example", "bayanihan.example"
-        s.tax_id = "000-123-456-000"
-        s.payment_terms_days, s.po_approval_limit = 30, Decimal(250000)
-        s.bank_details = "Demo Bank, Valenzuela branch\nAccount name: Bayanihan Distribution Corporation\nAccount no. 0000-0000-0000 (demo)"
+        apply_preset(db, "US", "USD")
+        s.company_name, s.expiry_warning_days, s.gs1_company_prefix = "TYCJdev", 60, "0614141"
+        s.legal_name = "TYCJdev Supply Co."
+        s.address = "4200 Sample Parkway\nColumbus, OH 43004, United States"
+        s.phone, s.email, s.website = "(614) 555-0142", "orders@tycjdev.example", "tycjdev.example"
+        s.tax_id = "00-0000000"
+        s.payment_terms_days, s.po_approval_limit = 30, Decimal(10000)
+        s.bank_details = "Demo Bank, Columbus branch\nAccount name: TYCJdev Supply Co.\nAccount no. 0000000000 (demo)"
         s.doc_footer = "Demo company: all names, numbers and documents are made up."
+        db.flush()
+        # Goods for resale are exempt; builders who use the goods themselves pay sales tax.
+        for t in db.scalars(select(Tax)):
+            t.is_default_sales = t.name == "Resale (exempt)"
+        db.add(Tax(name="Ohio sales tax 7.5%", rate=Decimal("7.5"), kind="standard", applies_to="sales"))
+        for code, name, symbol, kind in (("LBR", "Pound", "lb", "weight"), ("FOT", "Foot", "ft", "length")):
+            if not db.scalar(select(Uom.id).where(Uom.code == code)):
+                db.add(Uom(code=code, name=name, symbol=symbol, kind=kind, decimals=2))
         users = {}
         for email, name, role, pw in USERS:
             u = User(email=email, name=name, role=role, password_hash=hash_password(pw))
@@ -116,8 +124,8 @@ def run() -> None:
         # warehouses and bins
         whs, bins = {}, {}
         for code, name, addr, city, aisles, racks, levels, nbins in WAREHOUSES:
-            w = Warehouse(code=code, name=name, address=addr, city=city, country="PH",
-                          gln=gs1.with_check_digit(f"4801234{len(whs) + 1:05d}"))
+            w = Warehouse(code=code, name=name, address=addr, city=city, country="US",
+                          gln=gs1.with_check_digit(f"0614141{len(whs) + 1:05d}"))
             db.add(w)
             db.flush()
             whs[code] = w
@@ -148,13 +156,13 @@ def run() -> None:
                 cats[cat] = Category(name=cat)
                 db.add(cats[cat])
                 db.flush()
-            body = f"4801234{i + 1:05d}"
+            body = f"0614141{i + 1:05d}"
             p = Product(sku=sku, name=name, category_id=cats[cat].id, uom_id=uoms[uom].id, tracking=tracking,
                         track_expiry=shelf is not None, shelf_life_days=shelf, costing_method=row[11],
                         standard_cost=Decimal(str(cost)), sale_price=Decimal(str(price)),
-                        gtin=gs1.normalize_gtin(gs1.with_check_digit(body)) if uom != "MTR" else None,
+                        gtin=gs1.normalize_gtin(gs1.with_check_digit(body)) if uom != "FOT" else None,
                         reorder_point=Decimal(row[12]), reorder_qty=Decimal(row[12] * 2),
-                        weight_kg=Decimal({"BG": "25", "KGM": "1"}.get(uom, "0.5")))
+                        weight_kg=Decimal({"HW-CEM-94": "42.64", "GRC-RICE-25": "11.34", "HW-NAIL-3": "0.454", "EL-THHN-12": "0.011"}.get(sku, "0.5")))
             for k, (pn, pq) in enumerate(packs):
                 p.packagings.append(Packaging(name=pn, qty=Decimal(pq), gtin=gs1.with_check_digit(f"{k + 1}{body}")))
             db.add(p)
@@ -230,12 +238,12 @@ def run() -> None:
                     pass
 
         wh_user, sales, purch = users["warehouse"], users["sales"], users["purchasing"]
-        share = {"MNL": 0.6, "CEB": 0.25, "DVO": 0.15}
+        share = {"CMH": 0.6, "RNO": 0.25, "SAV": 0.15}
         price_drift = {sku: 1.0 for sku in products}
         day = start
         while day <= today:
             weekday = day.weekday() < 6
-            # purchasing: big receipts into Manila roughly every 3 weeks per product group, first one on day 0
+            # purchasing: big receipts into Columbus roughly every 3 weeks per product group, first one on day 0
             for sku, p in products.items():
                 row = next(r for r in PRODUCTS if r[0] == sku)
                 demand = row[9]
@@ -244,7 +252,7 @@ def run() -> None:
                 if (day - start).days % every == offset or day == start:
                     if sku == "HW-GI-26":
                         if day == start:
-                            receive(day, "MNL", [(p, Decimal(120), row[10], Decimal(row[6]))], purch)
+                            receive(day, "CMH", [(p, Decimal(120), row[10], Decimal(row[6]))], purch)
                         continue  # a slow mover: bought once
                     if sku in ("GRC-CBEEF-260", "EL-EXT-4G", "BEV-COF-3IN1") and (today - day).days < 45:
                         continue  # left to run low for the demo
@@ -256,10 +264,10 @@ def run() -> None:
                         qty = Decimal(max(2, round(demand * every * 2) + 2))
                     price_drift[sku] *= 1 + rnd.uniform(-0.01, 0.04)
                     cost = Decimal(str(round(row[6] * price_drift[sku], 2)))
-                    receive(day, "MNL", [(p, qty, row[10], cost)], rnd.choice([wh_user, purch]))
+                    receive(day, "CMH", [(p, qty, row[10], cost)], rnd.choice([wh_user, purch]))
             # replenish the hubs every two weeks
             if (day - start).days % 14 == 3:
-                for dst in ("CEB", "DVO"):
+                for dst in ("RNO", "SAV"):
                     items = []
                     for sku, p in products.items():
                         demand = next(r for r in PRODUCTS if r[0] == sku)[9]
@@ -269,10 +277,10 @@ def run() -> None:
                                 q = q.to_integral_value()
                             if q > 0:
                                 items.append((p, q))
-                    transfer_between(day, "MNL", dst, items, wh_user)
+                    transfer_between(day, "CMH", dst, items, wh_user)
             # daily sales from each warehouse: about one day's demand, split over 1-3 orders
             if weekday:
-                for wh in ("MNL", "CEB", "DVO"):
+                for wh in ("CMH", "RNO", "SAV"):
                     orders = [[] for _ in range(rnd.randint(1, 3))]
                     for sku, p in products.items():
                         demand = next(r for r in PRODUCTS if r[0] == sku)[9] * share[wh] * 7 / 6
@@ -293,7 +301,7 @@ def run() -> None:
                             ship(day, wh, lines, rnd.choice([sales, wh_user]))
             # monthly cycle count corrections and a little damage
             if (day - start).days % 30 == 20:
-                for wh in ("MNL", "CEB"):
+                for wh in ("CMH", "RNO"):
                     qts = list(db.scalars(select(StockQuant).join(Location).where(Location.warehouse_id == whs[wh].id,
                                                                                     StockQuant.qty > 20)))
                     if not qts:
@@ -311,12 +319,12 @@ def run() -> None:
                         else:
                             post_move(db, op, p, -d, loc, adjust_loc, lot=lot, user=wh_user, at=op.done_at, note=note)
             if (day - start).days in (45, 97):
-                p = products["HW-CEM-40"]
-                op = create_operation(db, "adjustment", wh_user, whs["MNL"], reason="damaged",
+                p = products["HW-CEM-94"]
+                op = create_operation(db, "adjustment", wh_user, whs["CMH"], reason="damaged",
                                       note="Bags torn by forklift during putaway", at=at(day, 10, 15))
                 try:
                     with db.begin_nested():
-                        for qt, take in allocate(db, p, Decimal(4), warehouse_id=whs["MNL"].id):
+                        for qt, take in allocate(db, p, Decimal(4), warehouse_id=whs["CMH"].id):
                             post_move(db, op, p, take, db.get(Location, qt.location_id), scrap,
                                       lot=db.get(Lot, qt.lot_id) if qt.lot_id else None, user=wh_user, at=op.done_at)
                 except StockError:
@@ -324,19 +332,19 @@ def run() -> None:
             db.commit()
             day += timedelta(days=1)
 
-        # a short-dated lot of juice left in Cebu, and one already expired, for the expiry alerts
+        # a short-dated lot of juice left in Reno, and one already expired, for the expiry alerts
         p = products["BEV-MJU-1L"]
-        for code, exp, qty in (("CEB-OLD-01", today - timedelta(days=4), 18), ("CEB-OLD-02", today + timedelta(days=12), 36)):
-            op = create_operation(db, "adjustment", wh_user, whs["CEB"], reason="found",
+        for code, exp, qty in (("RNO-OLD-01", today - timedelta(days=4), 18), ("RNO-OLD-02", today + timedelta(days=12), 36)):
+            op = create_operation(db, "adjustment", wh_user, whs["RNO"], reason="found",
                                   note="Found in overflow area during count", at=at(today - timedelta(days=2), 15))
             lot = lot_for(db, p, code, expiry=exp)
-            post_move(db, op, p, qty, adjust_loc, bins["CEB"][1], lot=lot, unit_cost=Decimal(58), user=wh_user, at=op.done_at)
+            post_move(db, op, p, qty, adjust_loc, bins["RNO"][1], lot=lot, unit_cost=Decimal("1.85"), user=wh_user, at=op.done_at)
 
         # warehouse min/max rules for the hubs
-        for sku in ("BEV-WTR-500", "GRC-SARD-155", "GRC-NOOD-60", "HW-CEM-40", "GRC-CBEEF-260", "EL-EXT-4G"):
+        for sku in ("BEV-WTR-500", "GRC-SARD-155", "GRC-NOOD-60", "HW-CEM-94", "GRC-CBEEF-260", "EL-EXT-4G"):
             p = products[sku]
             demand = next(r for r in PRODUCTS if r[0] == sku)[9]
-            for wh in ("CEB", "DVO"):
+            for wh in ("RNO", "SAV"):
                 mn = Decimal(round(demand * 7 * share[wh]))
                 db.add(ReorderRule(product_id=p.id, warehouse_id=whs[wh].id, min_qty=mn, max_qty=mn * 3))
         db.commit()
@@ -349,22 +357,22 @@ def run() -> None:
 
 # ---------------------------------------------------------------- the commercial side, through the same code the API uses
 
-CUSTOMER_INFO = {
-    "Metro Fresh Supermarket": ("010-222-333-000", "Ana Villanueva", "1200 EDSA, Mandaluyong City", 500000),
-    "Golden Harvest Grocery": ("010-444-555-000", "Ben Ramos", "45 Rizal Avenue, Caloocan City", 300000),
-    "Kalayaan Construction": ("010-666-777-000", "Carlo Mendoza", "88 Ortigas Avenue Extension, Cainta, Rizal", 400000),
-    "Tindahan ni Aling Nena": (None, "Nena Bautista", "12 Mabini Street, Malabon City", 50000),
-    "Visayas Home Center": ("020-111-222-000", "Dina Flores", "A.S. Fortuna Street, Mandaue City, Cebu", 250000),
-    "Sunrise Hardware Supply": ("010-888-999-000", "Eric Lim", "301 Quirino Highway, Novaliches, Quezon City", 150000),
-    "Isla Builders Depot": ("020-333-444-000", "Faye Ong", "Banilad Road, Cebu City", 200000),
+CUSTOMER_INFO = {  # tax ID, contact, address, credit limit, pays sales tax
+    "Freshway Supermarkets": ("00-1000001", "Ana Whitlock", "1200 Test Avenue, Columbus, OH 43215", 25000, False),
+    "Golden Acre Grocery": ("00-1000002", "Ben Ramsey", "45 Sample Street, Dayton, OH 45402", 15000, False),
+    "Ridgeline Construction": ("00-1000003", "Carla Mendes", "88 Example Road, Akron, OH 44308", 20000, True),
+    "Nora's Corner Store": (None, "Nora Bright", "12 Placeholder Lane, Newark, OH 43055", 2500, False),
+    "Sierra Home Center": ("00-1000004", "Dina Flores", "310 Test Boulevard, Sparks, NV 89431", 12000, False),
+    "Sunrise Hardware Supply": ("00-1000005", "Eric Lund", "301 Sample Highway, Toledo, OH 43604", 8000, False),
+    "Lakeshore Builders Depot": ("00-1000006", "Faye Ong", "77 Example Way, Carson City, NV 89701", 10000, False),
 }
 SUPPLIER_INFO = {
-    "grocery": ("Luzon Food Distributors Inc.", "PHP", 30, None, "Gina Aquino"),
-    "bev": ("Pacific Beverage Co.", "PHP", 30, None, "Hector Tan"),
-    "home": ("CleanHome Manufacturing", "PHP", 45, None, "Ivy Navarro"),
-    "hw": ("Northbuild Industrial Supply", "PHP", 30, None, "Jose Garcia"),
-    "el": ("BrightLine Electrical Corp.", "PHP", 30, None, "Karen Sy"),
-    "eq": ("Scanlogic Asia Pte.", "SGD", 30, ("FCA", "Singapore"), "Lim Wei"),
+    "grocery": ("Heartland Food Distributors", "USD", 30, None, "Gina Alder"),
+    "bev": ("Clearwater Beverage Co.", "USD", 30, None, "Hector Tan"),
+    "home": ("CleanHome Manufacturing", "USD", 45, None, "Ivy Novak"),
+    "hw": ("Northbuild Industrial Supply", "USD", 30, None, "Joe Garner"),
+    "el": ("BrightLine Electrical", "USD", 30, None, "Karen Syme"),
+    "eq": ("Nordscan GmbH", "EUR", 30, ("FCA", "Hamburg"), "Lena Weiss"),
 }
 
 
@@ -376,26 +384,28 @@ def commerce(db, users, whs, products) -> None:
     today = date.today()
     P = products
     # currencies (demo rates) and carriers
-    rc.add_currency(rc.CurrencyIn(code="USD", rate=Decimal("58.10")), None, db, admin)
-    rc.add_currency(rc.CurrencyIn(code="SGD", rate=Decimal("43.20")), None, db, admin)
+    rc.add_currency(rc.CurrencyIn(code="EUR", rate=Decimal("1.15")), None, db, admin)
+    rc.add_currency(rc.CurrencyIn(code="CAD", rate=Decimal("0.72")), None, db, admin)
+    ohio_tax = db.scalar(select(Tax.id).where(Tax.name == "Ohio sales tax 7.5%"))
     carriers = {}
-    for name, url in (("Bayan Freight (demo)", "https://track.example/bayan?n={tracking}"), ("IslaExpress Couriers (demo)", None), ("Own truck", None)):
+    for name, url in (("Buckeye Freight (demo)", "https://track.example/buckeye?n={tracking}"), ("Sierra Express (demo)", None), ("Own truck", None)):
         carriers[name] = rc.add_carrier(rc.CarrierIn(name=name, tracking_url=url), None, db, admin)["id"]
     # partners
     cust = {}
-    for name, (tin, contact, addr, limit) in CUSTOMER_INFO.items():
+    for name, (tin, contact, addr, limit, taxed) in CUSTOMER_INFO.items():
         cust[name] = rp.create_partner(rp.PartnerIn(name=name, is_customer=True, tax_id=tin, contact_name=contact, billing_address=addr,
-                                                    shipping_address=addr, country="PH", currency="PHP", payment_terms_days=30,
-                                                    credit_limit=Decimal(limit), email=f"buyer@{name.split()[0].lower()}.example"),
+                                                    shipping_address=addr, country="US", currency="USD", payment_terms_days=30,
+                                                    tax_id_default=ohio_tax if taxed else None,
+                                                    credit_limit=Decimal(limit), email=f"buyer@{name.split()[0].lower().replace("'", "")}.example"),
                                        None, db, admin)["id"]
     sup = {}
     for key, (name, cur, terms, inc, contact) in SUPPLIER_INFO.items():
         sup[key] = rp.create_partner(rp.PartnerIn(name=name, is_supplier=True, contact_name=contact, currency=cur, payment_terms_days=terms,
-                                                  country="SG" if cur == "SGD" else "PH", incoterm=inc[0] if inc else None,
-                                                  incoterm_place=inc[1] if inc else None, lead_time_days=14 if cur == "SGD" else 5,
-                                                  billing_address="Singapore" if cur == "SGD" else "Metro Manila, Philippines",
+                                                  country="DE" if cur == "EUR" else "US", incoterm=inc[0] if inc else None,
+                                                  incoterm_place=inc[1] if inc else None, lead_time_days=14 if cur == "EUR" else 5,
+                                                  billing_address="Hamburg, Germany" if cur == "EUR" else "Columbus, OH, United States",
                                                   email=f"sales@{name.split()[0].lower()}.example"), None, db, admin)["id"]
-    mnl, ceb = whs["MNL"].id, whs["CEB"].id
+    main_wh, west_wh = whs["CMH"].id, whs["RNO"].id
 
     def line(sku, q, price=None, pack=False):
         p = P[sku]
@@ -403,44 +413,44 @@ def commerce(db, users, whs, products) -> None:
                       packaging_id=p.packagings[-1].id if pack and p.packagings else None)
 
     def po(supplier, lines, by=purch, days_ago=0, **kw):
-        return rpo.create_po(rpo.POIn(supplier_id=sup[supplier], warehouse_id=mnl, order_date=today - timedelta(days=days_ago),
+        return rpo.create_po(rpo.POIn(supplier_id=sup[supplier], warehouse_id=main_wh, order_date=today - timedelta(days=days_ago),
                                       expected_date=today + timedelta(days=kw.pop("due_in", 5)), lines=lines, **kw), None, db, by)
 
     def act(o, a, by):
         return rpo.po_action(o["id"], rpo.ActionIn(action=a), None, db, by)
 
     # 1. sardines bought, received, billed, matched and paid
-    o = po("grocery", [line("GRC-SARD-155", 30, 2150, pack=True)], days_ago=12, supplier_ref="LFD-Q-2291")
+    o = po("grocery", [line("GRC-SARD-155", 30, 90, pack=True)], days_ago=12, supplier_ref="HFD-Q-2291")
     act(o, "submit", purch); act(o, "send", purch)
     rpo.receive_po(o["id"], rpo.POReceiveIn(reference="DR-58112", lines=[rpo.POReceiveLine(
-        po_line_id=o["lines"][0]["id"], qty=Decimal(30), lot_code=f"{today - timedelta(days=9):%y%m%d}-LF",
+        po_line_id=o["lines"][0]["id"], qty=Decimal(30), lot_code=f"{today - timedelta(days=9):%y%m%d}-HF",
         expiry_date=today + timedelta(days=700))]), None, db, wh_user)
-    b = rpo.create_bill(rpo.BillIn(purchase_order_id=o["id"], supplier_invoice_no="LFD-INV-77810", bill_date=today - timedelta(days=8)), None, db, purch)
+    b = rpo.create_bill(rpo.BillIn(purchase_order_id=o["id"], supplier_invoice_no="HFD-INV-77810", bill_date=today - timedelta(days=8)), None, db, purch)
     rpo.post_bill(b["id"], None, db, purch)
     b = rpo.get_bill(b["id"], db, purch)
     ri.record_payment(ri.PaymentIn(direction="out", partner_id=sup["grocery"], amount=Decimal(str(b["total"])), method="bank",
                                    payment_date=today - timedelta(days=2), reference="Transfer 2291-A",
                                    allocations=[ri.AllocIn(bill_id=b["id"], amount=Decimal(str(b["total"])))]), None, db, purch)
-    # 2. scanners from Singapore in SGD, received with serials, freight added, bill at a higher price is held
-    o = po("eq", [line("EQ-SCN-BT", 4, 115), line("EQ-PRN-4IN", 2, 228)], by=admin, days_ago=20, due_in=-3, currency="SGD", supplier_ref="SLA-PO-ACK-415")
+    # 2. scanners from Germany in EUR, received with serials, freight added, bill at a higher price is held
+    o = po("eq", [line("EQ-SCN-BT", 4, 80), line("EQ-PRN-4IN", 2, 155)], by=admin, days_ago=20, due_in=-3, currency="EUR", supplier_ref="NSC-ACK-415")
     act(o, "submit", admin); act(o, "send", admin)
-    rec = rpo.receive_po(o["id"], rpo.POReceiveIn(reference="ASN-SLA-0415", lines=[rpo.POReceiveLine(
+    rec = rpo.receive_po(o["id"], rpo.POReceiveIn(reference="ASN-NSC-0415", lines=[rpo.POReceiveLine(
         po_line_id=o["lines"][0]["id"], qty=Decimal(4), serials=[f"SCN26{n:05d}" for n in range(901, 905)])]), None, db, wh_user)
-    rpo.add_landed_cost(rpo.LandedIn(operation_id=rec["operation_id"], description="Air freight and brokerage, Singapore to Manila",
-                                     amount=Decimal(3500)), None, db, purch)
-    b = rpo.create_bill(rpo.BillIn(purchase_order_id=o["id"], supplier_invoice_no="SLA-24-1187", bill_date=today - timedelta(days=1)), None, db, purch)
+    rpo.add_landed_cost(rpo.LandedIn(operation_id=rec["operation_id"], description="Air freight and brokerage, Hamburg to Columbus",
+                                     amount=Decimal(64)), None, db, purch)
+    b = rpo.create_bill(rpo.BillIn(purchase_order_id=o["id"], supplier_invoice_no="NSC-24-1187", bill_date=today - timedelta(days=1)), None, db, purch)
     lines_in = [rpo.BillLineIn(po_line_id=x["po_line_id"], product_id=x["product_id"], description=x["description"], qty=Decimal(str(x["qty"])),
-                               unit_price=Decimal("121"), tax_id=x["tax_id"]) for x in b["lines"]]
+                               unit_price=Decimal("84"), tax_id=x["tax_id"]) for x in b["lines"]]
     rpo.update_bill(b["id"], rpo.BillIn(lines=lines_in), None, db, purch)
     rpo.post_bill(b["id"], None, db, purch)
     # 3. a big cement order waiting for approval, and a sent order for paint and juice not yet received
-    o = po("hw", [line("HW-CEM-40", 1200, 236), line("HW-PVC-2IN", 100, 305)], days_ago=1, due_in=7, notes="For the Q1 construction season")
+    o = po("hw", [line("HW-CEM-94", 1200, 10.7), line("HW-PVC-2IN", 100, 9.1)], days_ago=1, due_in=7, notes="For the spring building season")
     act(o, "submit", purch)
-    o = po("hw", [line("HW-PNT-4L", 40, 775)], days_ago=3, due_in=4)
+    o = po("hw", [line("HW-PNT-1G", 40, 16.3)], days_ago=3, due_in=4)
     act(o, "submit", purch); act(o, "send", purch)
-    o = po("bev", [line("BEV-MJU-1L", 360, 57), line("BEV-COF-3IN1", 240, 163)], days_ago=2, due_in=3)
+    o = po("bev", [line("BEV-MJU-1L", 360, 1.82), line("BEV-COF-3IN1", 240, 5.35)], days_ago=2, due_in=3)
     act(o, "submit", purch); act(o, "send", purch)
-    po("el", [line("EL-EXT-4G", 60, 262)], days_ago=0, due_in=10)  # a draft
+    po("el", [line("EL-EXT-4G", 60, 7.5)], days_ago=0, due_in=10)  # a draft
 
     # ---------------- sales
     def so(customer, wh, lines, carrier=None, **kw):
@@ -456,22 +466,22 @@ def commerce(db, users, whs, products) -> None:
                                               packages=packages or [rs.PackageIn(weight_kg=Decimal("18.5"))]), None, db, wh_user)
 
     # an older invoice that is overdue and part paid, and one overdue and unpaid (posted first, so numbers follow dates)
-    for name, days, items, paid in (("Kalayaan Construction", 55, [("HW-CEM-40", 150), ("HW-NAIL-3", 50)], Decimal(20000)),
-                                    ("Tindahan ni Aling Nena", 40, [("GRC-NOOD-60", 288), ("GRC-SARD-155", 200)], None)):
+    for name, days, items, paid in (("Ridgeline Construction", 55, [("HW-CEM-94", 150), ("HW-NAIL-3", 50)], Decimal(1000)),
+                                    ("Nora's Corner Store", 40, [("GRC-NOOD-60", 288), ("GRC-SARD-155", 200)], None)):
         inv = ri.create_invoice(ri.InvoiceIn(customer_id=cust[name], invoice_date=today - timedelta(days=days), due_date=today - timedelta(days=days - 30),
                                              lines=[ri.InvoiceLineIn(product_id=P[s_].id, qty=Decimal(q)) for s_, q in items],
                                              notes="Goods delivered under the stock issues of that week."), None, db, sales)
         ri.post_invoice(inv["id"], None, db, sales)
         if paid:
-            ri.record_payment(ri.PaymentIn(direction="in", partner_id=cust[name], amount=paid, method="cheque", reference="Cheque 004512",
+            ri.record_payment(ri.PaymentIn(direction="in", partner_id=cust[name], amount=paid, method="cheque", reference="Check 004512",
                                            payment_date=today - timedelta(days=days - 20)), None, db, sales)
     # delivered, invoiced and paid, with a return of damaged water and a credit note
-    o1 = so("Metro Fresh Supermarket", mnl, [line("BEV-WTR-500", 240), line("GRC-SARD-155", 500), line("GRC-NOOD-60", 720)], "Bayan Freight (demo)",
-            customer_ref="MF-PO-88213", incoterm="DAP", incoterm_place="Mandaluyong City")
+    o1 = so("Freshway Supermarkets", main_wh, [line("BEV-WTR-500", 240), line("GRC-SARD-155", 500), line("GRC-NOOD-60", 720)], "Buckeye Freight (demo)",
+            customer_ref="FS-PO-88213", incoterm="DAP", incoterm_place="Columbus, OH")
     o1 = confirm(o1)
     ln = {x["sku"]: x for x in o1["lines"]}
     rs.pick_order(o1["id"], rs.PickIn(), None, db, wh_user)
-    sh = rs.pack(o1["id"], rs.ShipmentIn(carrier_id=carriers["Bayan Freight (demo)"], tracking_number="BF2612230041", shipping_cost=Decimal(1850),
+    sh = rs.pack(o1["id"], rs.ShipmentIn(carrier_id=carriers["Buckeye Freight (demo)"], tracking_number="BF2612230041", shipping_cost=Decimal(185),
                                          packages=[rs.PackageIn(kind="pallet", weight_kg=Decimal("130"), length_cm=Decimal(120), width_cm=Decimal(100), height_cm=Decimal(110),
                                                                 lines=[{"so_line_id": ln["BEV-WTR-500"]["id"], "qty": 240}]),
                                                    rs.PackageIn(kind="pallet", weight_kg=Decimal("95"), length_cm=Decimal(120), width_cm=Decimal(100), height_cm=Decimal(90),
@@ -481,8 +491,8 @@ def commerce(db, users, whs, products) -> None:
     rs.update_shipment(sh["id"], rs.ShipUpdate(status="delivered", received_by="R. Dizon, receiving clerk"), None, db, wh_user)
     inv = ri.invoice_from_order(ri.FromOrderIn(shipment_id=sh["id"]), None, db, sales)
     inv = ri.post_invoice(inv["id"], None, db, sales)
-    ri.record_payment(ri.PaymentIn(direction="in", partner_id=cust["Metro Fresh Supermarket"], amount=Decimal(str(inv["total"])), method="bank",
-                                   reference="MF remittance 55120"), None, db, sales)
+    ri.record_payment(ri.PaymentIn(direction="in", partner_id=cust["Freshway Supermarkets"], amount=Decimal(str(inv["total"])), method="bank",
+                                   reference="FS remittance 55120"), None, db, sales)
     from stowline.models import StockMove
     mv = db.scalar(select(StockMove).where(StockMove.so_line_id == ln["BEV-WTR-500"]["id"], StockMove.kind == "shipment"))
     ret = rr.create_return(rr.ReturnIn(kind="customer", sales_order_id=o1["id"], reason="Shrink-wrap torn, bottles crushed in transit",
@@ -494,23 +504,23 @@ def commerce(db, users, whs, products) -> None:
                                                lines=[{"invoice_line_id": wline["id"], "qty": 24}]), None, db, sales)
     ri.post_invoice(cn["id"], None, db, sales)
     # shipped and in transit, invoiced, not yet due
-    o2 = confirm(so("Golden Harvest Grocery", mnl, [line("GRC-OIL-1L", 48), line("HH-DET-1KG", 60), line("GRC-SUG-1KG", 100)], "IslaExpress Couriers (demo)"))
-    sh = pick_pack(o2, tracking="IX-77120934", carrier="IslaExpress Couriers (demo)")
+    o2 = confirm(so("Golden Acre Grocery", main_wh, [line("GRC-OIL-1L", 48), line("HH-DET-1KG", 60), line("GRC-SUG-1KG", 100)], "Sierra Express (demo)"))
+    sh = pick_pack(o2, tracking="IX-77120934", carrier="Sierra Express (demo)")
     rs.update_shipment(sh["id"], rs.ShipUpdate(status="shipped"), None, db, wh_user)
-    rs.update_shipment(sh["id"], rs.ShipUpdate(status="in_transit", note="Left the Valenzuela hub"), None, db, wh_user)
+    rs.update_shipment(sh["id"], rs.ShipUpdate(status="in_transit", note="Left the Columbus hub"), None, db, wh_user)
     inv = ri.invoice_from_order(ri.FromOrderIn(shipment_id=sh["id"]), None, db, sales)
     ri.post_invoice(inv["id"], None, db, sales)
     # packed and ready for the truck
-    o3 = confirm(so("Sunrise Hardware Supply", mnl, [line("EL-LED-9W", 200), line("HW-NAIL-3", 25)], "Own truck", in_days=1))
+    o3 = confirm(so("Sunrise Hardware Supply", main_wh, [line("EL-LED-9W", 200), line("HW-NAIL-3", 25)], "Own truck", in_days=1))
     pick_pack(o3, carrier="Own truck")
-    # two orders in an open pick wave, one confirmed in Cebu, and drafts
-    o4 = confirm(so("Kalayaan Construction", mnl, [line("HW-CEM-40", 80), line("HW-PVC-2IN", 10), line("EL-THHN-35", 300)], "Own truck"))
-    o5 = confirm(so("Tindahan ni Aling Nena", mnl, [line("GRC-NOOD-60", 144), line("BEV-WTR-500", 48), line("HH-DSH-500", 24)]))
-    rs.create_wave(rs.WaveIn(warehouse_id=mnl, order_ids=[o4["id"], o5["id"]]), None, db, wh_user)
-    confirm(so("Visayas Home Center", ceb, [line("HH-TIS-12", 40), line("HH-DET-1KG", 36), line("EL-LED-9W", 50)], "IslaExpress Couriers (demo)", in_days=3))
-    so("Isla Builders Depot", ceb, [line("HW-CEM-40", 60), line("HW-GI-26", 20)], in_days=6, notes="Customer to confirm the roofing sheet length")
-    # a blind cycle count in Cebu, zone A, partly counted
-    c = rr.create_count(rr.CountIn(warehouse_id=ceb, blind=True, zone="A"), None, db, wh_user)
+    # two orders in an open pick wave, one confirmed in Reno, and drafts
+    o4 = confirm(so("Ridgeline Construction", main_wh, [line("HW-CEM-94", 80), line("HW-PVC-2IN", 10), line("EL-THHN-12", 1000)], "Own truck"))
+    o5 = confirm(so("Nora's Corner Store", main_wh, [line("GRC-NOOD-60", 144), line("BEV-WTR-500", 48), line("HH-DSH-500", 24)]))
+    rs.create_wave(rs.WaveIn(warehouse_id=main_wh, order_ids=[o4["id"], o5["id"]]), None, db, wh_user)
+    confirm(so("Sierra Home Center", west_wh, [line("HH-TIS-12", 40), line("HH-DET-1KG", 36), line("EL-LED-9W", 50)], "Sierra Express (demo)", in_days=3))
+    so("Lakeshore Builders Depot", west_wh, [line("HW-CEM-94", 60), line("HW-GI-26", 20)], in_days=6, notes="Customer to confirm the roofing sheet length")
+    # a blind cycle count in Reno, zone A, partly counted
+    c = rr.create_count(rr.CountIn(warehouse_id=west_wh, blind=True, zone="A"), None, db, wh_user)
     first = c["lines"][: max(1, len(c["lines"]) // 2)]
     rr.enter_counts(c["id"], rr.CountEntries(lines=[rr.CountEntry(id=x["id"], counted_qty=Decimal(str(x["expected_qty"]))) for x in first]), None, db, wh_user)
     db.commit()

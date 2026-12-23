@@ -17,6 +17,7 @@ router = APIRouter(prefix="/api", tags=["sign-in"])
 def _payload(db: Session, sess: UserSession | None) -> dict:
     return {"user": user_out(sess.user) if sess else None, "csrf": sess.csrf_token if sess else None,
             "settings": settings_out(app_settings(db), db),
+            "demo": db.scalar(select(User.id).where(User.email == "admin@demo.stowline", User.is_active)) is not None,
             "needs_setup": db.scalar(select(func.count(User.id))) == 0}
 
 
