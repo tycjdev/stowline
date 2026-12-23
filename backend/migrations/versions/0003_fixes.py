@@ -15,6 +15,9 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # the new brand colour, for companies that never picked their own
+    op.alter_column("app_settings", "brand_color", server_default=sa.text("'#2f5bea'"))
+    op.execute("UPDATE app_settings SET brand_color = '#2f5bea' WHERE brand_color = '#0b6e8a'")
     op.add_column('stock_count_lines', sa.Column('system_qty', sa.Numeric(18, 4), nullable=True))
     op.add_column('invoice_lines', sa.Column('credit_line_id', sa.Integer(), nullable=True))
     op.create_foreign_key('fk_invoice_lines_credit_line', 'invoice_lines', 'invoice_lines', ['credit_line_id'], ['id'])
@@ -25,6 +28,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.alter_column("app_settings", "brand_color", server_default=sa.text("'#0b6e8a'"))
     op.drop_constraint('fk_payments_voided_by', 'payments', type_='foreignkey')
     op.drop_column('payments', 'void_reason')
     op.drop_column('payments', 'voided_by_id')
