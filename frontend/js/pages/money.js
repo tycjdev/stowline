@@ -151,7 +151,7 @@ async function newPayment(after) {
   const partner = h('select');
   async function fill() {
     const list = await partnersOf(dir.value === 'in' ? 'customer' : 'supplier');
-    clear(partner, list.map((p) => h('option', { value: p.id }, `${p.name} (${p.currency})`)));
+    clear(partner, list.map((p) => h('option', { value: p.id }, `${p.name} (${p.currency || app.settings.currency})`)));
     cur.value = list[0]?.currency || app.settings.currency;
   }
   const amount = h('input', { type: 'number', min: 0, step: 'any' });
@@ -160,7 +160,7 @@ async function newPayment(after) {
   const method = select(PAY_METHODS.map((x) => ({ value: x, label: payMethod(x) })), 'bank');
   const ref = h('input');
   dir.addEventListener('change', fill);
-  partner.addEventListener('change', async () => { const list = await partnersOf(dir.value === 'in' ? 'customer' : 'supplier'); cur.value = list.find((p) => String(p.id) === partner.value)?.currency || cur.value; });
+  partner.addEventListener('change', async () => { const list = await partnersOf(dir.value === 'in' ? 'customer' : 'supplier'); cur.value = list.find((p) => String(p.id) === partner.value)?.currency || app.settings.currency; });
   await fill();
   const err = alertBox('bad'); err.hidden = true;
   const ok = h('button', { class: 'primary' }, 'Record');

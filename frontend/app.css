@@ -192,8 +192,8 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 button svg, .btn svg { width: 15px; height: 15px; flex: none; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; border-bottom: 1px solid var(--line); }
 .tabs .btn { border: 0; background: none; border-radius: 0; padding: 8px 0 9px; color: var(--ink-2); box-shadow: none; }
-.tabs .btn:hover { color: var(--ink); }
-.tabs .btn.primary { color: var(--accent-2); box-shadow: inset 0 -2px 0 var(--accent); }
+.tabs .btn:hover { color: var(--ink); background: none; }
+.tabs .btn.primary { background: none; color: var(--accent-2); box-shadow: inset 0 -2px 0 var(--accent); }
 .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .bad-text { color: var(--bad); font-weight: 600; }
 
