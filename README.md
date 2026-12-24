@@ -193,3 +193,7 @@ Server tests need a Postgres database they may wipe (default `stowline_test`, ov
 step. `tests-e2e/` has two walk-throughs that drive the real pages in a simulated browser (jsdom) against a
 running server: `walk.mjs` on the demo data and `setup.mjs` on an empty database. Bundle the pages first with
 `npx esbuild frontend/js/main.js --bundle --format=iife --outfile=tests-e2e/bundle.js`.
+
+## Licence
+
+Stowline is free to use and change under the [MIT licence](LICENSE).
