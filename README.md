@@ -9,7 +9,7 @@ cycle counts. It works in any country: you pick the country, base currency and t
 
 ![The Stowline dashboard: stock value, goods in and out, and what is waiting](docs/img/home.jpg)
 
-**New here?** [Watch the setup guide](https://youtu.be/4_OI-DCFsVg) or [read it](https://tycj.dev/blog/stowline-warehouse-app-guide/).
+**New here?** [Watch the setup guide](https://youtu.be/JRg36jnoLiw) or [read it](https://tycj.dev/blog/stowline-warehouse-app-guide/).
 
 | | |
 | --- | --- |
