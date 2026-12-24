@@ -41,17 +41,17 @@ def valuation_rows(db: Session, warehouse_id: int | None = None) -> list[dict]:
         rows.append({"product_id": p.id, "sku": p.sku, "product": p.name, "category": cat, "uom": p.uom.symbol,
                      "costing": p.costing_method, "qty": num(q), "unit_cost": num(round(unit, 4)),
                      "value": num(by_wh.get(warehouse_id) if warehouse_id else money(total_v)),
-                     "by_warehouse": {str(k): num(v) for k, v in by_wh.items()}})
+                     "by_warehouse": {"transit" if k is None else str(k): num(v) for k, v in by_wh.items()}})
     return rows
 
 
 def valuation_total(db: Session):
     rows = valuation_rows(db)
-    whs = {w.id: w.code for w in db.scalars(select(Warehouse))}
+    whs = {str(w.id): w.code for w in db.scalars(select(Warehouse))} | {"transit": "In transit"}  # goods between two warehouses
     by = {}
     for r in rows:
         for w, v in r["by_warehouse"].items():
-            by[whs.get(int(w), w)] = by.get(whs.get(int(w), w), 0) + v
+            by[whs.get(w, w)] = by.get(whs.get(w, w), 0) + v
     return round(sum(r["value"] for r in rows), 2), [{"warehouse": k, "value": round(v, 2)} for k, v in sorted(by.items())]
 
 

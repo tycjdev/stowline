@@ -7,6 +7,12 @@ sales orders with reservations, wave picking, packing into SSCC-labelled package
 and proof of delivery, invoices and credit notes with gap-free numbering, payments, aging, returns and
 cycle counts. It works in any country: you pick the country, base currency and taxes when you set it up.
 
+![The Stowline dashboard: stock value, goods in and out, and what is waiting](docs/img/home.jpg)
+
+| | |
+| --- | --- |
+| ![A supplier bill on hold because the price doesn't match the order](docs/img/bill.jpg) | ![A pick list for two orders, in walking order](docs/img/wave.jpg) |
+
 [docs/features.md](docs/features.md) has the full checklist against industry practice and GS1.
 
 > **Tax and e-invoicing compliance.** Stowline prints tax invoices with your tax ID, tax rates and gap-free
@@ -22,6 +28,7 @@ cycle counts. It works in any country: you pick the country, base currency and t
 You need Docker with Compose.
 
 ```sh
+git clone https://github.com/tycjdev/stowline.git && cd stowline
 cp .env.example .env        # then set STOWLINE_DB_PASSWORD to a long random value
 docker compose up -d --build
 ```

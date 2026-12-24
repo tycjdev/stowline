@@ -301,6 +301,7 @@ def test_transfer_through_in_transit(admin):
     assert prod["on_hand"] == 20 and prod["value"] == 4000  # still ours, still valued
     assert [w["code"] for w in prod["by_warehouse"]] == ["MNL"]
     assert len(admin.ok("get", "/api/transit")) == 1
+    assert "In transit" in [w["warehouse"] for w in admin.ok("get", "/api/dashboard")["value_by_warehouse"]]
     rec = admin.ok("post", f"/api/transit/{op['id']}/receive", json={})
     assert rec["moves"][0]["to"] == "CEB/RCV"
     assert admin.ok("get", "/api/transit") == []

@@ -227,7 +227,7 @@ export async function reports(_p, content, query = {}) {
   async function load() {
     const data = await get(R.api, q());
     let items = data.items;
-    if (key === 'ageing') items = items.map((r) => ({ sku: r.sku, product: r.product, ...Object.fromEntries(r.buckets.map((b) => [`${b.days} days`, b.value])), total_value: r.total_value }));
+    if (key === 'ageing') items = items.map((r) => ({ product_id: r.product_id, sku: r.sku, product: r.product, ...Object.fromEntries(r.buckets.map((b) => [`${b.days} days`, b.value])), total_value: r.total_value }));
     const keys = items.length ? Object.keys(items[0]).filter((k) => !['product_id', 'key', 'by_warehouse', 'last_out'].includes(k) && typeof items[0][k] !== 'object') : [];
     const isMoney = (k) => MONEY_KEYS.has(k) || / days$/.test(k);
     const cols = keys.map((k) => ({ label: LABELS[k] || k, num: typeof items[0][k] === 'number' || items[0][k] === null,
